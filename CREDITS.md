@@ -57,6 +57,11 @@ License 2.0 ([`LICENSE`](LICENSE)); [`NOTICE`](NOTICE) carries the notices that 
   [`bf514ca`](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1017-4x-DGX-Sparks-TensorFold/pull/20/commits/bf514caf66de2843baaa8b4fc7af18957ffb1bfb)); ported
   to this engine by **Hector Isaza** ([hecisaza](https://github.com/hecisaza)), who made it skip the expert entries this
   engine's loader reads whole with direct reads.
+- **`zig/patches/0074-ladder-checkpoints.patch`** (a long cold prompt pass keeps a prompt-cache state every 64K tokens, so a
+  cancelled attempt resumes from its last rung) was authored by **[atom2ueki](https://github.com/atom2ueki)**, first as
+  `0056` of the 4-Spark recipe in
+  [pull request #53](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1017-4x-DGX-Sparks-TensorFold/pull/53); adapted here to
+  this fork's `0073` 2,048-row resume grid.
 - **`zig/patches/0067-orphan-dsml-closer-diagnostic.patch`** (a diagnostic for replies made only of orphan DSML closing tags)
   was authored by **[SvangenStudios](https://github.com/SvangenStudios)** in
   [pull request #32](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1017-4x-DGX-Sparks-TensorFold/pull/32) of the 4-Spark

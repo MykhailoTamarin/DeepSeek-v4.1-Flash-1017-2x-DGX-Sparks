@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `zig/patches/0074-ladder-checkpoints.patch` (always on): a long cold prompt pass keeps a prompt-cache state every
+  64K tokens as it goes, so a client that cancels mid-prefill resumes from its last rung instead of restarting from 0.
+  Ported from TensorFold 4x PR #53 / patch `0056` by atom2ueki onto this fork's `0073`: the 4x patch uses
+  `keep_slack = window + chunk_rows`; here it is `window + resume_rows` so every rung lands on the 2,048-row cache
+  grid. Non-cancelled passes pay only the extra `snapBytes` copies. On the 4x ring an 859,192-token prompt cancelled
+  four times retained 0 tokens before; with rungs an 838,232-token prompt with two 120 s cancels banked 458,752
+  tokens (7 rungs), the next attempt resumed there and completed, and a production 859,628-token session converged
+  on first retry with later turns resuming at 858,112 and finishing in 0.6-6 s. Not yet measured on this pair.
 - `zig/patches/0073-long-context-prefill.patch` (`TF_DS_PASS_ROWS` / `TF_DS_PASS_FROM`; the recipe's `PROMPT_ALIAS`,
   default 1, passes `TF_DS_PROMPT_ALIAS`): a prompt pass runs up to 4,096 rows from position 8,192 on (2,048 below it), on a 2,048-row
   resume grid, with the gate and indexer fp32 cuBLAS calls split at 2,048 rows and the host row tables sized for
