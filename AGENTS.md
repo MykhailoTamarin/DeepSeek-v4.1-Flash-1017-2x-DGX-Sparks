@@ -32,7 +32,7 @@ and `README.md`/`config.sh` disagree, the recipe wins unless `LOCAL.md` §1/§2 
 | File | Tracked? | Role |
 |---|---|---|
 | `scripts/config.sh` | yes | shipped defaults + all knob names/effects |
-| `.env` | ours, untracked | the live config (plain `KEY=value`, read, never executed) |
+| `.env` | ours, **git-ignored** | the live config (plain `KEY=value`, read, never executed); never committed |
 | `scripts/local.sh` | ours, untracked | optional bash overrides, sourced; **wins over `.env`**; absent here |
 | environment | — | `PORT=9000 ./start.sh` wins over everything |
 
@@ -44,7 +44,8 @@ drifts from `config.sh` defaults. When you pull, diff and report drift (AGENTS �
 Two `.env`-only caveats:
 - The parser is `KEY=value` lines (optional `export`, optional quotes). It is **not** shell.
 - `API_KEY` **is** a recipe setting here (unlike the GLM kit): `API_KEY=1` makes rank 0 require
-  `Authorization: Bearer <key>` on every request but `/health`. See `LOCAL.md` §2/§7.
+  `Authorization: Bearer <key>` on every request but `/health`. **Ours has been `0` (open) since 11-29** —
+  `LOCAL.md` §2 records the history and reads `1` for 10-19→11-28; do not flip it without asking.
 
 ## 3. Standard pull workflow
 
@@ -67,7 +68,9 @@ When the user says *"pull latest"* / *"pull changes"*:
    Sparks' disk after a build change; if the image hash changed, sweep old `native-spill-*` namespaces on
    both Sparks (stopped, §9).
 
-Untracked files you will see normally: `.env`, `LOCAL.md`, `AGENTS.md`. Do not commit them unless asked.
+`LOCAL.md` and `AGENTS.md` are **tracked** (committed on `develop` since 11-29) — keep them current and
+commit them with the work when asked. The only file that stays out of git is `.env` (git-ignored): it holds the
+live values and the secrets.
 
 ## 4. Comparing `.env` to recipe defaults
 
@@ -134,7 +137,8 @@ Keep it short and scannable:
 ## 8. Keeping `LOCAL.md` current — update it yourself, do not wait to be asked
 
 `LOCAL.md` is the kit's memory. **Every time one of the triggers below happens, edit `LOCAL.md` in the
-same turn** — do not ask whether to, and do not leave it for later. It is untracked, so edits are cheap.
+same turn** — do not ask whether to, and do not leave it for later. It is a tracked file now, so keep every
+edit compact (AGENTS §8.4) and commit it with the change it describes.
 
 ### 8.1 Trigger → where to write
 
@@ -193,7 +197,8 @@ the same turn:
 
 ## 9. Hard rules
 
-- **Do not commit** unless explicitly asked. `LOCAL.md`, `AGENTS.md`, `.env` stay untracked.
+- **Do not commit** unless explicitly asked. `LOCAL.md`/`AGENTS.md` are tracked and go in with the work when
+  asked; `.env` is git-ignored and must **never** be committed (live values, secrets).
 - **Do not restart, stop, or rebuild the serve** without the user asking. It is a live endpoint.
 - **Do not re-run a settled investigation** in `LOCAL.md` §3 — the answer is recorded.
 - **Do not enable** anything in the `LOCAL.md` §2 "deliberately not enabled" list.
@@ -208,7 +213,8 @@ the same turn:
   export is missing the worker cannot see the checkpoint and `prepare.sh` dies at step 6. Re-export:
   `sudo exportfs -ra`; verify with `exportfs -v`.
 - **Do not delete the head's base-model dir** `hub/models--deepseek-ai--DeepSeek-V4.1-Flash-1017`. Rank 0
-  reads Engram's tables from it at run time (`HEAD_ENGRAM_DIR` is empty). The worker has its own copy at
+  reads Engram's tables from it at run time (`HEAD_ENGRAM_DIR` points at real-file hardlinks of them). The
+  worker has its own copy at
   `~/.cache/dsv41-tensorfold/engram-1bae0e10`.
 - The EXL3 checkpoint snapshot (**196 GiB** of unique blobs on the head; `du -shL` shows 213 GiB because the
   `.incomplete` leftovers were counted too) is **only needed by `prepare.sh`**. It is safe to delete once settled,
@@ -222,7 +228,10 @@ the same turn:
   **both** the head and the worker `rm -rf <SPILL_DIR>/native-spill-*` (or delete only the older ones). Never delete
   spill files under a live rank (`owner.lock`). If the image hash did not change, leave the store alone — it is warm.
   If the running container's image differs from the tree's derived tag, say so; stop only when the user asks.
-  **Currently off:** spill fails `FingerprintMismatch` in `engram` (LOCAL.md §6.2); do not re-enable until that is fixed.
+  **Live:** spill v2 at 64 GiB since 11-02 and `the ranks agreed` on every boot (the 10-24 `FingerprintMismatch`
+  was fixed by `HEAD_ENGRAM_DIR`; `LOCAL.md` §2/§3.14). Current namespaces: head
+  `native-spill-35ee37862dc3c5d9` (1.6 GB) + `44009bcdb4179a41` (425 MB), worker `5193b7c38f77ffd3` (1.6 GB) +
+  `32626b38510e3d1a` (425 MB) — `keep_builds=1`, so an old one is expected next to the current.
 
 ## 10. Definition of done (for any task)
 
