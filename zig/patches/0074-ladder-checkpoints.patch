@@ -1,0 +1,104 @@
+# 0074-ladder-checkpoints: a long cold prompt pass keeps a state every 64K tokens as it goes, so a client
+# cancelled mid-prefill resumes from its last rung instead of restarting from 0.
+#
+# Ported from TensorFold 4x PR #53 / patch 0056 (atom2ueki) onto this fork's 0073 long-context prefill.
+# The 4x patch keeps a rung every 65,536 tokens with keep_slack = window + chunk_rows; here the prompt cache's
+# grid is model.resume_rows (2,048), so keep_slack is window + resume_rows and every rung lands on that grid.
+# No switch: ladder_gap is fixed at 64K in native.zig. Non-cancelled passes pay only the extra snapBytes copies.
+#
+# On the 4x ring: an 859,192-token prompt cancelled four times retained 0 tokens before; with rungs every cancel
+# banked progress, an 838,232-token prompt with two 120 s cancels banked 458,752 tokens (7 rungs), the next
+# attempt resumed at 458,752 and completed, and a production 859,628-token session converged on first retry
+# with later turns resuming at 858,112 and finishing in 0.6-6 s. Not yet measured on this pair.
+diff --git a/zig/src/core/prompt_cache.zig b/zig/src/core/prompt_cache.zig
+index cfd88d7..a1ad8de 100644
+--- a/zig/src/core/prompt_cache.zig
++++ b/zig/src/core/prompt_cache.zig
+@@ -408,6 +408,12 @@ pub const Rules = struct {
+     min_gap: u32 = 256,
+     /// Shorter prompts keep nothing: below it a mark's extra prompt call costs more than a later turn's reuse saves.
+     min_prompt: u32 = 4096,
++    /// A long cold pass keeps a state every this many tokens as it goes (0: only the marks below): a request
++    /// cancelled mid-prefill resumes from its last rung instead of prefilled positions it already paid for.
++    ladder_gap: u32 = 0,
++    /// Rungs stay this far below the prompt's end: a family restores a state only where a fresh pass of the prompt
++    /// reproduces it (its own window bound); a family without one keeps 0 (the marks' own guards still apply).
++    keep_slack: u32 = 0,
+     /// Rows a resumed pass must still run past its state (DeepSeek's sliding window): a state nearer the end is passed over.
+     tail: u32 = 0,
+     /// The family's own resume grid (dsv41: its 2048-row chunk; 0: none): durable points and shared marks stand on it.
+@@ -960,6 +966,11 @@ pub const Store = struct {
+             if (stable > 0 and stable < history_len and stable >= history_len / 2) try want.append(a, stable);
+         }
+         try want.appendSlice(a, shared);
++        if (s.rules.ladder_gap > 0) { // rungs a long pass keeps as it goes: its own guards below floor and space them
++            const top: u32 = @intCast(prompt.len -| @max(s.rules.keep_slack, s.rules.lookahead + 1));
++            var at: u32 = from + s.rules.ladder_gap;
++            while (at < top) : (at += s.rules.ladder_gap) try want.append(a, at);
++        }
+         for (want.items, 0..) |w, k| {
+             const at = if (s.rules.planned) floorStart(starts, w) else w;
+             if (at <= from or at + s.rules.lookahead > prompt.len or at >= prompt.len or !s.usable(at, starts)) continue;
+diff --git a/zig/src/core/prompt_cache_test.zig b/zig/src/core/prompt_cache_test.zig
+index 2a74cd6..7cab448 100644
+--- a/zig/src/core/prompt_cache_test.zig
++++ b/zig/src/core/prompt_cache_test.zig
+@@ -494,3 +494,16 @@ test "past the learned-state cap the least recently used state is forgotten, and
+     try std.testing.expectEqual(fresh(&p3), g.pass(&t, &p3, plan));
+     try std.testing.expect(im.has(imprint.Imprint.keyOf(&two))); // learned again by that pass
+ }
++
++test "ladder rungs are planned every ladder_gap below keep_slack" {
++    const gpa = std.testing.allocator;
++    var f: Fake = .{ .gpa = gpa };
++    var s = Store.init(gpa, f.snapshots(), .{ .lookahead = 1, .min_prompt = 0, .ladder_gap = 4096, .keep_slack = 2048 }, 1 << 20);
++    defer s.deinit();
++    const prompt = try gpa.alloc(u32, 20000);
++    defer gpa.free(prompt);
++    for (prompt, 0..) |*t, i| t.* = @intCast(i + 1);
++    const got = try s.marks(gpa, prompt, 0, 10000, &.{}, &.{}, &.{});
++    defer gpa.free(got);
++    try std.testing.expectEqualSlices(u32, &.{ 4096, 8192, 10000, 12288, 16384 }, got);
++}
+diff --git a/zig/src/families/dsv41/native.zig b/zig/src/families/dsv41/native.zig
+index 202611a..8ffe618 100644
+--- a/zig/src/families/dsv41/native.zig
++++ b/zig/src/families/dsv41/native.zig
+@@ -157,6 +157,11 @@ pub const Snaps = struct {
+     save: *const fn (*anyopaque, ?*anyopaque, u32) anyerror!*anyopaque,
+     restore: *const fn (*anyopaque, ?*anyopaque, *anyopaque) anyerror!void,
+     drop: *const fn (*anyopaque, *anyopaque) void,
++    /// The host prompt cache's ladder rules this family wants: a long cold pass keeps a state every
++    /// `ladder_gap` tokens as it goes (0: only the host's own marks), each rung at least `keep_slack`
++    /// below the prompt's end, where this family's restore bound (its window) still reproduces it.
++    ladder_gap: u32 = 0,
++    keep_slack: u32 = 0,
+     /// Rows a resumed prompt pass must still run past a kept state (core/prompt_cache Rules.tail).
+     tail: u32 = 0,
+     /// Whether a kept state still restores (Lanes.usable): given with the spill tier only.
+@@ -290,7 +295,7 @@ pub fn open(gpa: std.mem.Allocator, io: std.Io, ctx: *const cuda.Context, dir: [
+     st.lanes.vision = st.vision;
+     // the pool is the model's (preallocated): a stream takes no device memory of its own
+     const L = lanes_mod.Lanes;
+-    var snaps: Snaps = .{ .ptr = &st.lanes, .bytes = L.snapBytesFn, .save = L.snapSaveFn, .restore = L.snapRestoreFn, .drop = L.snapDropFn, .tail = @intCast(st.m.cfg.window) };
++    var snaps: Snaps = .{ .ptr = &st.lanes, .bytes = L.snapBytesFn, .save = L.snapSaveFn, .restore = L.snapRestoreFn, .drop = L.snapDropFn, .ladder_gap = 64 * 1024, .keep_slack = @intCast(st.m.cfg.window + model.resume_rows), .tail = @intCast(st.m.cfg.window) };
+     const window: ?usize = if (st.m.kvs != null or st.m.pool_cap != o.context) st.m.window_cap else null;
+     var tier: ?spill_tier.prompt_cache.Tier = null;
+     if (o.spill != null) {
+diff --git a/zig/src/native/cuda.zig b/zig/src/native/cuda.zig
+index ecf4247..4af6c90 100644
+--- a/zig/src/native/cuda.zig
++++ b/zig/src/native/cuda.zig
+@@ -450,7 +450,11 @@ fn openWith(comptime F: type, a: Allocator, gpa: Allocator, io: std.Io, o: api.O
+         const want: u64 = @intFromFloat((o.prompt_cache_gib orelse 0.5) * gib);
+         if (want > 0) {
+             h.snap_vt = .{ .bytes = sn.bytes, .save = sn.save, .restore = sn.restore, .drop = sn.drop };
+-            h.cache = api.prompt_cache.Store.init(gpa, .{ .ptr = sn.ptr, .vtable = &h.snap_vt }, .{ .tail = if (@hasField(@TypeOf(sn), "tail")) sn.tail else 0 }, want);
++            h.cache = api.prompt_cache.Store.init(gpa, .{ .ptr = sn.ptr, .vtable = &h.snap_vt }, .{
++                .tail = if (@hasField(@TypeOf(sn), "tail")) sn.tail else 0,
++                .ladder_gap = if (@hasField(@TypeOf(sn), "ladder_gap")) sn.ladder_gap else 0,
++                .keep_slack = if (@hasField(@TypeOf(sn), "keep_slack")) sn.keep_slack else 0,
++            }, want);
+             // the spill tier (off by default: nothing below runs then)
+             if (@hasField(@TypeOf(loaded), "tier")) {
+                 const store = &h.cache.?;
