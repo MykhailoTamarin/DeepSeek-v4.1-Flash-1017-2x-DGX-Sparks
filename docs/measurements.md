@@ -55,6 +55,29 @@ The lower `bench.py` decode numbers are the prompt, not the engine: real text dr
 `bench.py` talks to `--url`, else `API_URL`, else `PORT` from the environment, else a literal `PORT` assignment in `scripts/local.sh` (8888 otherwise), so it
 follows a pair that moved the server off the recipe's default port.
 
+### Ladder checkpoints (`0074`)
+
+`0074` keeps a prompt-cache state every 64K tokens during a long cold pass, so a client that cancels mid-prefill resumes from its last rung instead of restarting from 0. Measured on this pair with both GPUs capped at 2,200 MHz (current 2,190/2,184 MHz), `CONTEXT=1048576`, `POOL=2236416`, `PARALLEL=4`, `MAX_TOKENS=65536`:
+
+| 251,121-token prompt, client aborted at 90 s | develop | `0074` |
+| --- | --- | --- |
+| retry resumes at | 0 | 196,608 |
+| cached tokens | 0 | 196,608 |
+| retry TTFT | 108.58 s | 25.05 s |
+| retry prefill | 2,313 tok/s | 54,513 tokens at 2,176 tok/s |
+
+The retry is **4.34x faster**. Rungs were banked at 64K/128K/192K. Method: `tools/bench.py --suite prefill --prefill-sizes 262144 --salt ladder-ab`; the first request was aborted at 90 s by closing the socket (`bench.py`'s `--timeout` is a socket read timeout and does not cancel the engine request), then the same salt was retried after 5 s. Rank 0 logged `resumed at 196608`, `kept 1`; `/metrics` `prompt_tokens_cached_total` went 0 -> 196,608.
+
+Clean prefill on fresh servers, salt `clean-ab-2`, 3 reps, all cached 0:
+
+| tok/s | 8K | 32K | 64K | 128K |
+| --- | ---: | ---: | ---: | ---: |
+| develop | 2,206 | 2,396 | 2,414 | 2,331 |
+| `0074` | 2,207 | 2,402 | 2,418 | 2,335 |
+| delta | +0.07% | +0.3% | +0.15% | +0.2% |
+
+Decode and multi-stream: 59.34 -> 60.47 tok/s at one stream, 60.60 -> 60.88 at two, 69.37 -> 71.23 at four, aggregate 117.46 -> 120.63. These deltas (+0.5% to +2.7%) are at the scale of the pair's run-to-run noise (develop-vs-develop was -2.6% to +1.4% prefill and -1.8% decode), so they are not claimed as a gain. `tools/exact.py` was 36/36 identical; `toolcheck` and `validate` passed; no memguard, OOM or pair-broken events.
+
 These need **Engram's tables on local disk on both Sparks**: with the head reading them over NFS (`HEAD_ENGRAM_DIR` unset
 and a remote `HF_CACHE`) a random 4 KiB read took ~940 us against ~90 us from local disk, and prefill was ~690-890 tok/s.
 BertholomusAI's figures for the earlier checkpoint on two Sparks (decode 89.8 / 59.0 / 106.6 tok/s for code / prose /

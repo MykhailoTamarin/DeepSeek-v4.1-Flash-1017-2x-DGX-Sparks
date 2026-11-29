@@ -42,6 +42,24 @@ These need **Engram's tables on local disk on both Sparks** (read over NFS, pref
 GPU-clock run, the `tools/bench.py` numbers on random-word prompts, the comparison with BertholomusAI's figures, the 479,012-token
 needle test and what was and was not checked are in [docs/measurements.md](docs/measurements.md).
 
+### Ladder checkpoints for cancelled prefills (`0074`)
+
+Measured on this pair with both GPUs capped at 2,200 MHz (current 2,190/2,184 MHz), `CONTEXT=1048576`,
+`POOL=2236416`, `PARALLEL=4`, `MAX_TOKENS=65536`:
+
+| 251,121-token prompt, client aborted at 90 s | develop | `0074` |
+| --- | --- | --- |
+| retry resumes at | 0 | 196,608 |
+| cached tokens | 0 | 196,608 |
+| retry TTFT | 108.58 s | 25.05 s |
+| retry prefill | 2,313 tok/s | 54,513 tokens at 2,176 tok/s |
+
+The retry is **4.34x faster**. Rungs were banked at 64K/128K/192K; non-cancelled passes at 8K-128K show no cost.
+Clean prefill 8K/32K/64K/128K: 2,206/2,396/2,414/2,331 -> 2,207/2,402/2,418/2,335 tok/s
+(+0.07/+0.3/+0.15/+0.2%, all cached 0). Decode and multi-stream deltas (+0.5% to +2.7%) are at the scale of the pair's
+measured run-to-run noise (develop-vs-develop was -2.6% to +1.4%); they are not a claimed gain. `tools/exact.py` is
+36/36 identical; `toolcheck` and `validate` pass.
+
 ## Requirements
 
 - **Two DGX Sparks** (or two GB10 systems with 128 GB unified memory) with nothing else large on them: the weights take ~98 GiB a
