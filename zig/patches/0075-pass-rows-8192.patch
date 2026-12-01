@@ -1,0 +1,159 @@
+# perf/prefill-pass-8192: raise the prompt pass ceiling from 4,096 to 8,192 rows.
+#
+# The 4,096-row `chunk_rows` stays the alignment and cache grid, and the 2,048-row `resume_rows` stays the prompt-cache
+# and spill grid, so cache points, spill blocks and placement do not move. This patch adds `pass_rows_max = 8192`,
+# makes 8,192 the default pass size above `TF_DS_PASS_FROM`, lets `TF_DS_PASS_ROWS=8192` through, and sizes the prompt
+# chunk, host position tables, Engram read-ahead and the pass cap for it. The scratch and arena grow with the chunk,
+# so the branch must be tested for memory before it is promoted. A 4K prompt is unchanged; a 16K prompt runs 2,048-row
+# passes to 8,192, then 8,192-row passes. Apply after `0074-ladder-checkpoints.patch`.
+diff --git a/zig/src/families/dsv41/lanes.zig b/zig/src/families/dsv41/lanes.zig
+index e8ee6a314..95cd89b82 100644
+--- a/zig/src/families/dsv41/lanes.zig
++++ b/zig/src/families/dsv41/lanes.zig
+@@ -539,9 +539,9 @@ pub const Lanes = struct {
+     fill: ?Fill = null, // the prompt pass that runs in pieces between rounds, from its next chunk
+     paused: ?Fill = null, // the pass a short prompt cut into (lanes' cut_in), resumed by its next piece
+     // a prompt pass's rows at most: model.resume_rows below TF_DS_PASS_FROM positions (default pass_from_default),
+-    // then TF_DS_PASS_ROWS (a multiple of model.resume_rows up to model.chunk_rows; unset: model.chunk_rows). The same
+-    // bits at any: a pass ends on the resume grid either way
+-    pass_rows: usize = model.chunk_rows,
++    // then TF_DS_PASS_ROWS (a multiple of model.resume_rows up to model.pass_rows_max; unset: model.chunk_rows). The
++    // same bits at any: a pass ends on the resume grid either way
++    pass_rows: usize = model.pass_rows_max,
+     pass_from: usize = pass_from_default,
+     spill: ?*SpillTier = null, // --spill-dir/--spill-gib: the spill tier (native.zig opens it; null: off, nothing changes)
+     kv: ?*kv_lanes.Kv = null, // TF_DS_KV_SHARD: the parts' planner (startKv, at open; null: the switch off)
+@@ -3026,11 +3026,11 @@ test "spill + shard: an owner-sharded reserve lands only on the follower planner
+ 
+ test "passCap: resume_rows below pass_from, then pass_rows" {
+     var ln: Lanes = undefined;
+-    ln.pass_rows = model.chunk_rows;
++    ln.pass_rows = model.pass_rows_max;
+     ln.pass_from = 0;
+-    try std.testing.expectEqual(@as(usize, model.chunk_rows), ln.passCap(0));
++    try std.testing.expectEqual(@as(usize, model.pass_rows_max), ln.passCap(0));
+     ln.pass_from = 4 * model.resume_rows;
+     try std.testing.expectEqual(@as(usize, model.resume_rows), ln.passCap(0));
+     try std.testing.expectEqual(@as(usize, model.resume_rows), ln.passCap(3 * model.resume_rows));
+-    try std.testing.expectEqual(@as(usize, model.chunk_rows), ln.passCap(4 * model.resume_rows));
++    try std.testing.expectEqual(@as(usize, model.pass_rows_max), ln.passCap(4 * model.resume_rows));
+ }
+diff --git a/zig/src/families/dsv41/model.zig b/zig/src/families/dsv41/model.zig
+index 4cf49db97..785d5afe4 100644
+--- a/zig/src/families/dsv41/model.zig
++++ b/zig/src/families/dsv41/model.zig
+@@ -42,6 +42,9 @@ pub const chunk_rows = 4096;
+ /// the next one it keeps, so a longer pass resumes where a 2048-row pass would. Also the spill tier's block size, kept
+ /// at the 2048-row store this recipe has.
+ pub const resume_rows = 2048;
++/// The most rows one prompt pass may take (TF_DS_PASS_ROWS): the 4,096-row chunk stays the alignment and cache grid,
++/// but a pass can run 8,192 rows when the scratch and arena hold them. `0075` raises this ceiling only.
++pub const pass_rows_max = 8192;
+ 
+ /// A prompt chunk runs in slices of this many layers at most, a decode round between two (TF_DS_PREFILL_SLICE; 0: the whole chunk).
+ pub const max_slice_layers = 40;
+@@ -220,7 +223,7 @@ pub const Model = struct {
+     fill_seq: []const i32 = &.{},
+     ahead: ?std.Thread = null,
+     // the next prompt pass's rows at most (the lanes' pass rule): the Engram read-ahead reads that many, no more
+-    next_rows: usize = chunk_rows,
++    next_rows: usize = pass_rows_max,
+     // TF_DS_ENGRAM_LEAD=1: each Engram layer's prompt rows a chunk ahead on its own reader, in place of `ahead`
+     lead: engram_lead.Lead = .{},
+     view: prompt.Caches = undefined,
+@@ -418,7 +421,7 @@ pub const Model = struct {
+         // round over NCCL world 4)
+         errdefer if (m.rdma_rings) |*x| x.close(gpa);
+         if (sp.pair != null) {
+-            m.two = try prompt2d.Two.init(c, &m.w, &m.arena, sp, chunk_rows);
++            m.two = try prompt2d.Two.init(c, &m.w, &m.arena, sp, pass_rows_max);
+             if (o.rdma_devices) |devs| {
+                 const image: []const u8 = if (o.rdma_kernels) |path|
+                     try std.Io.Dir.cwd().readFileAllocOptions(io, path, a, .limited(1 << 26), .@"16", null)
+@@ -436,7 +439,7 @@ pub const Model = struct {
+         m.eng.window_rows = m.window_rows;
+         m.eng.gemm_rows = m.gemm_rows;
+         m.eng.plain_rows = o.plain_rows;
+-        m.ch = try prompt.Chunk.init(&m.eng, &m.arena, chunk_rows, m.request_cap);
++        m.ch = try prompt.Chunk.init(&m.eng, &m.arena, pass_rows_max, m.request_cap);
+         errdefer if (m.kvs) |*x| x.k.unload(); // (registered before the load: nothing between them leaks it)
+         if (mode != .off) {
+             // TF_DS_KV_SHARD: the fetch kernels, the parts (a trash row a round row), owner-only planes
+@@ -502,7 +505,7 @@ pub const Model = struct {
+             };
+             m.tables = try engram_io.Tables.open(gpa, io, edir);
+             m.epool = try engram_io.Pool.init(gpa, io, 64);
+-            m.eh = try prompt.EngramHost.init(a, c, engram.Hasher.init(c.*, map, mult), &m.tables.?, m.epool.?, sp.rank, sp.world, chunk_rows);
++            m.eh = try prompt.EngramHost.init(a, c, engram.Hasher.init(c.*, map, mult), &m.tables.?, m.epool.?, sp.rank, sp.world, pass_rows_max);
+             if (o.engram_aio) {
+                 // a round's reads, 2 x 12 x its rows at most: 1,024 slots for each 16 rows of the round-row setting
+                 m.aio = try engram_aio.Aio.init(gpa, io, 1024 * ((o.round_rows + 15) / 16));
+@@ -516,7 +519,7 @@ pub const Model = struct {
+             if (engram_lead.enabled(if (std.c.getenv("TF_DS_ENGRAM_LEAD")) |v| std.mem.span(v) else null)) {
+                 if (m.paio) |ring| {
+                     m.paio2 = try engram_aio.Aio.init(gpa, io, 4096);
+-                    try m.eh.?.useLead(a, chunk_rows, .{ ring, m.paio2.? });
++                    try m.eh.?.useLead(a, pass_rows_max, .{ ring, m.paio2.? });
+                     std.log.info("engram-lead: on (rank {d}): each Engram layer's prompt rows read a chunk ahead", .{o.rank});
+                 } else std.log.warn("engram-lead: off (rank {d}): it needs the Engram AIO (TF_DS_ENGRAM_AIO=1; rank 1: --aio 1)", .{o.rank});
+             }
+@@ -528,8 +531,8 @@ pub const Model = struct {
+             m.loadVisionBias(path) catch |err| if (o.vision_bias != null or err != error.FileNotFound) return err;
+         }
+ 
+-        m.host_pos = try a.alloc(i64, chunk_rows);
+-        m.ids64 = try a.alloc(i64, chunk_rows);
++        m.host_pos = try a.alloc(i64, pass_rows_max);
++        m.ids64 = try a.alloc(i64, pass_rows_max);
+         m.vocab = sp.world * (if (m.two) |t| t.hw[0] + t.hw[1] else m.w.head.n); // 2D: both pairs' vocabulary parts
+         m.logits = try a.alloc(f32, round.max_rows * m.vocab);
+         if (mode != .off or window != pool) m.notePlan(mode, pl);
+@@ -1375,7 +1378,7 @@ pub const Model = struct {
+     fn openChunk(m: *Model, seq: []const i32, args: ChunkArgs) !void {
+         const start = args.start;
+         const n = args.n;
+-        if (n == 0 or n > chunk_rows or seq.len != start + n) return error.BadChunk;
++        if (n == 0 or n > pass_rows_max or seq.len != start + n) return error.BadChunk;
+         const e = &m.eng;
+         const c = e.c;
+         const ch = &m.ch;
+@@ -1462,7 +1465,7 @@ pub const Model = struct {
+                 if (eh.lead_on) {
+                     // this layer's rows of the next chunk from now, a whole chunk ahead of their layer
+                     const more = m.fill_seq.len > start + n and m.fill_seq.ptr == seq.ptr;
+-                    const nn = if (more) @min(chunk_rows, m.fill_seq.len - start - n) else 0;
++                    const nn = if (more) @min(pass_rows_max, m.fill_seq.len - start - n) else 0;
+                     m.lead.after(eh, c, seq, start, n, j, if (more) m.fill_seq[0 .. start + n + nn] else null, nn);
+                 } else if (j + 1 < ne) {
+                     if (!eh.ahead_ready[j + 1])
+diff --git a/zig/src/families/dsv41/native.zig b/zig/src/families/dsv41/native.zig
+index 8ffe6188d..e8e732268 100644
+--- a/zig/src/families/dsv41/native.zig
++++ b/zig/src/families/dsv41/native.zig
+@@ -105,7 +105,7 @@ pub const formats: []const []const u8 = &.{"exl3-mul1"};
+ pub const default_context: i64 = 262144;
+ pub const max_segments: u32 = 1;
+ /// The served build's prompt chunk (TF_DS_PREFILL_CHUNK).
+-pub const prompt_rows: u32 = 4096;
++pub const prompt_rows: u32 = 8192;
+ /// The served lane's reasoning effort numbers (text.zig): the server passes each name and the template hears its number.
+ pub const efforts = @import("text.zig").efforts;
+ 
+@@ -977,14 +977,15 @@ test "a follower killed mid-round: the link watch stops the collectives and the
+ /// TF_DS_PASS_ROWS: a multiple of the resume grid, at most the build's pass rows.
+ fn passRows(t: []const u8) !usize {
+     const n = std.fmt.parseInt(usize, t, 10) catch return error.BadPassRows;
+-    if (n == 0 or n % model.resume_rows != 0 or n > model.chunk_rows) return error.BadPassRows;
++    if (n == 0 or n % model.resume_rows != 0 or n > model.pass_rows_max) return error.BadPassRows;
+     return n;
+ }
+ 
+ test "passRows takes multiples of the resume grid up to the pass rows" {
+     try std.testing.expectEqual(@as(usize, model.resume_rows), try passRows("2048"));
+     try std.testing.expectEqual(@as(usize, model.chunk_rows), try passRows("4096"));
++    try std.testing.expectEqual(@as(usize, model.pass_rows_max), try passRows("8192"));
+     try std.testing.expectError(error.BadPassRows, passRows("0"));
+     try std.testing.expectError(error.BadPassRows, passRows("3000"));
+-    try std.testing.expectError(error.BadPassRows, passRows("8192"));
++    try std.testing.expectError(error.BadPassRows, passRows("12288"));
+ }
