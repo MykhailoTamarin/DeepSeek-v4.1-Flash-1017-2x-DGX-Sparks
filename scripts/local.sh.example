@@ -26,3 +26,11 @@ WORKER=user@192.0.2.2          # ssh target of the second Spark (key-based: ssh-
 # POOL=2101248                # total pool positions (zig/patches/0008); with KV_SHARD=1, empty: two owner parts of a CONTEXT
 #                             # window each, derived; the same POOL costs about half the KV memory a Spark sharded
 # KV_SHARD_DECODE=fetch       # fetch (reference) or owner (owner-computed decode); empty: the engine's default
+
+# Prefill NCCL bundle measured on this pair (perf/nccl-env, 2026-12-02): +1.5-1.7% cold prefill, decode unchanged.
+# NCCL_PROTO is deliberately left unset: scripts/nodes.sh refuses '^LL128', and NCCL_PROTO=Simple measured neutral.
+# Remove these lines if your fabric differs or if a variable causes a hang.
+export NCCL_CROSS_NIC=0
+export NCCL_MAX_NCHANNELS=8
+export NCCL_BUFFSIZE=1048576
+export NCCL_LL128_BUFFSIZE=262144
