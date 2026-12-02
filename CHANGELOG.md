@@ -1,6 +1,23 @@
 # Changelog
 
-## Unreleased
+## 2026-12-02 — `develop` `c3af0ab`, the served build
+
+> This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.
+
+- `scripts/local.sh.example` and `docs/configuration.md`: the measured prefill NCCL bundle — `NCCL_CROSS_NIC=0`,
+  `NCCL_MAX_NCHANNELS=8`, `NCCL_BUFFSIZE=1048576`, `NCCL_LL128_BUFFSIZE=262144` — as an exported block; `scripts/nodes.sh`
+  already forwards every exported `NCCL_*` to both ranks and keeps its own `NCCL_SOCKET_IFNAME`, `NCCL_IB_HCA` and
+  `NCCL_IB_GID_INDEX`. On this pair (image `9a3a1f100bf5`, `POOL=2236416`, `PARALLEL=4`, `SPILL_GIB=0`, 2,190/2,184 MHz,
+  salt `perf-1202`) cold prefill at 8K/32K/64K/128K went 2,207/2,398/2,415/2,333 -> 2,240/2,436/2,454/2,373 tok/s
+  (+1.5/+1.6/+1.6/+1.7%) against a second baseline boot, and 2,208/2,398/2,420/2,338 -> 2,242/2,432/2,457/2,372
+  (+1.5/+1.4/+1.5/+1.5%) against the first, reproduced on a second bundle boot (2,241/2,428/2,452/2,368); decode and short
+  TTFT were flat, `tools/exact.py` 44/44 identical, `validate`/`toolcheck` pass, `needle` 82.3 s correct, and neither rank
+  logged an NCCL, memguard, stall or pair-broken event. The bundle is superadditive: no single variable reproduces it
+  (`NCCL_CROSS_NIC=0` alone +0.1/0.0/+0.1/0.0%, `NCCL_MAX_NCHANNELS=8` +0.1/0.0/+0.5/+0.4%, the two buffers
+  +0.3/+0.6/+0.7/+0.7%, `NCHANNELS`+buffers +1.5/+1.7/+1.6/+0.1%), and `NCCL_CROSS_NIC=0` is the only one that pays at 128K.
+  `NCCL_PROTO` is left unset: `NCCL_PROTO='^LL128'` cannot be forwarded (`scripts/nodes.sh`'s allowlist refuses `^`, and
+  `./start.sh` then stops before starting anything) and `NCCL_PROTO=Simple` measured neutral. Environment only — rollback is
+  removing the four exports and restarting; no image change.
 
 - `zig/patches/0074-ladder-checkpoints.patch` (always on): a long cold prompt pass keeps a prompt-cache state every
   64K tokens as it goes, so a client that cancels mid-prefill resumes from its last rung instead of restarting from 0.

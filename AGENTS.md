@@ -22,7 +22,7 @@
 | `README.md` | the recipe: every knob, all measurements. Authoritative over LOCAL.md on conflicts. | ~25 KB |
 | `scripts/config.sh` | the shipped defaults `start.sh` assumes (the recipe's "`.env.example`"). | ~15 KB |
 | `CHANGELOG.md` | release notes, newest first. | small |
-| `scripts/local.sh.example` | the optional bash override file (we do **not** use it; our values are in `.env`). | tiny |
+| `scripts/local.sh.example` | the template for that file; ours is only the NCCL bundle, so we copy no more from it (values stay in `.env`). | tiny |
 
 `LOCAL.md` is the entry point; consult README only for the knob you are about to change. **If `LOCAL.md`
 and `README.md`/`config.sh` disagree, the recipe wins unless `LOCAL.md` §1/§2 records the deviation.**
@@ -33,7 +33,7 @@ and `README.md`/`config.sh` disagree, the recipe wins unless `LOCAL.md` §1/§2 
 |---|---|---|
 | `scripts/config.sh` | yes | shipped defaults + all knob names/effects |
 | `.env` | ours, **git-ignored** | the live config (plain `KEY=value`, read, never executed); never committed |
-| `scripts/local.sh` | ours, untracked | optional bash overrides, sourced; **wins over `.env`**; absent here |
+| `scripts/local.sh` | ours, untracked (git-ignored) | optional bash overrides, sourced; **wins over `.env`**; **present since 12-02 with the NCCL prefill bundle only** (`LOCAL.md` §2) |
 | environment | — | `PORT=9000 ./start.sh` wins over everything |
 
 Precedence at boot: **environment > `scripts/local.sh` (if present) > `./.env` > `scripts/config.sh`
