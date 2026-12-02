@@ -7,6 +7,8 @@ Expected: 5–15% cold prefill at 16K+; 4K roughly unchanged; memory risk is the
 
 > v1 result (2026-12-02): the feature did not run. Every pass over 4,096 rows failed with `TooManyRows` (rank 1 `{"follow_refused":"TooManyRows"}`) because the two prompt Engram AIO rings were left at 4,096 slots; 8,192 rows need 16,384 reads. v2 sizes both rings for `2 * pass_rows_max`. The v1 memory cost was already visible: arena 3053→5486 MiB, scratch 1913→3826 MiB, MemAvailable after load 8.4/9.9→6.3/7.5 GiB.
 
+> **Round 2 result (2026-12-02): REJECT as a default.** `0076` fixes `TooManyRows`; 8,192-row passes run. Warm runs: 2203/2429/2463/2389 and 2203/2407/2443/2358 tok/s → 8K −0.2%, 32K +0.4…+1.3%, 64K +0.9…+1.8%, 128K +0.8…+2.2% (~+1% average, not 5–15%). The 4,096 control on the same build matches develop (2196/2390/2414/2305), so the build is sound. Cost: arena 3,053→5,486 MiB, scratch 1,913→3,826 MiB, ~2.2 GiB less headroom. The first boot after the rebuild ran 64K −24% and 128K −13% (cold Engram cache; needle 107.7 s vs 81.9 s warm). Decode/TTFT/needle warm neutral; `exact.py` 44/44. Rejected as a default; keep the branch as evidence.
+
 ## Hypothesis
 
 The reference recipe runs prefill with `MAX_NUM_BATCHED_TOKENS=8192` and its prefill scales from 2.4k tok/s at 4K to 3.3k at 16K to 3.57k at 64K. Our `0073` build runs 4,096-row passes, and our prefill is roughly flat at 2.1–2.4k. A 8,192-row pass should amortize weight reads, kernel launches and MoE tile decode over twice the rows.
