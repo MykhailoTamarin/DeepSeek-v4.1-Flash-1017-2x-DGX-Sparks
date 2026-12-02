@@ -26,6 +26,7 @@ Updated: 2026-12-02 after round 2. No Spark benchmarks were run from the Pi.
 |---|---|---|
 | `perf/engram-512b` | **READY for A/B** | `0077-engram-direct-512.patch`; `TF_DS_ENGRAM_DIRECT_512=1`; host `zig build test` 438/441 (3 pre-existing env failures); agent test pending |
 | `perf/mhc-prefill-fusion` | **STAGE 1 only** | reference kernel + cubin build script; not integrated into the engine; do not run an A/B yet |
+| `perf/mhc-prefill-fusion-stage2` | **STAGE 2A only** | `0078`: cubin loader/launcher + host `fn_w` → `fnp` packer; not wired into `hcPrePf`; host `zig build test` 431/434 (same 3 env failures); agent packing/loader check pending |
 
 ## Current live state
 
@@ -42,8 +43,10 @@ Updated: 2026-12-02 after round 2. No Spark benchmarks were run from the Pi.
   - point `build_kit.sh` step 6 at a `deepseek-v41-tp2` checkout at a commit matching `KIT_REF abe07c7`, or bake that Python tree into the build image;
   - then rerun `perf/decode-kit-32rows`; if acceptance still collapses, reject.
 - [x] Created `perf/engram-512b` (ready for A/B) and `perf/mhc-prefill-fusion` (stage 1 build-only).
+- [x] Created `perf/mhc-prefill-fusion-stage2` (stage 2a: loader/launcher + `fnp` packer; not wired in).
 - [ ] Run the round-3 prompt: Engram 512B A/B; mHC cubin build only.
-- [ ] mHC stage 2: integrate the fused kernel into `tri_hc`, bitwise self-check, then A/B. Do not promote a tolerance-based change.
+- [ ] Run the stage-2a prompt: real `fn_w` packing comparison + loader/kernel resolution.
+- [ ] mHC stage 2b: wire the fused kernel into `tri_hc` behind `TF_DS_MHC_PREFILL_FUSED` (default off), bitwise self-check, then A/B. Do not promote a tolerance-based change.
 - [ ] Next performance branches (not created yet):
   - `perf/moe-prefill-tc` — tensor-core EXL3 routed-MoE prefill kernel; tolerance self-check and new baseline.
   - `perf/p2b-wide` — only if a native 24/32-row decode path is unblocked and still shows a split-path loss.
@@ -55,8 +58,10 @@ Updated: 2026-12-02 after round 2. No Spark benchmarks were run from the Pi.
 - [x] First-round prompt: `docs/perf/AGENT-TEST-PROMPT.md`.
 - [x] Follow-up prompt: `docs/perf/AGENT-TEST-PROMPT-FOLLOWUP.md`.
 - [x] Round-3 prompt: `docs/perf/AGENT-TEST-PROMPT-ROUND3.md`.
+- [x] mHC stage-2a prompt: `docs/perf/AGENT-TEST-PROMPT-MHC-STAGE2A.md`.
 - [x] First two rounds executed; evidence under `runs/perf/`.
 - [ ] Round 3 pending: `perf/engram-512b` A/B, `perf/mhc-prefill-fusion` cubin build only.
+- [ ] Stage 2a pending: `perf/mhc-prefill-fusion-stage2` packing/loader check; then stage 2b integration.
 
 ## Host-side checks already run on the Pi
 
@@ -66,6 +71,7 @@ Updated: 2026-12-02 after round 2. No Spark benchmarks were run from the Pi.
 - `perf/nccl-env-adopt`: no code tests; config/docs only.
 - `perf/engram-512b`: `0077` applies after `0074`; `zig build test` passes 438/441, with the same 3 pre-existing spill/RDMA env failures; no GPU or Spark command run.
 - `perf/mhc-prefill-fusion`: `bash -n scripts/build-mhc-prefill.sh` passes; cubin build is Spark-side only.
+- `perf/mhc-prefill-fusion-stage2`: `0078` applies after `0074`; `zig build test` passes 431/434 with the same 3 pre-existing spill/RDMA env failures; `packFn` zero/one-value tests pass.
 
 ## Notes
 
