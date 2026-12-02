@@ -1,0 +1,177 @@
+diff --git a/zig/src/core/direct_io.zig b/zig/src/core/direct_io.zig
+index 2d97bb581..f255a4dea 100644
+--- a/zig/src/core/direct_io.zig
++++ b/zig/src/core/direct_io.zig
+@@ -22,16 +22,23 @@ pub fn fits(bytes: usize) usize {
+ pub const File = struct {
+     fd: std.c.fd_t,
+     direct: bool,
++    direct_align: usize = alignment,
+ 
+     /// `path` read-only, direct when its file system allows it, else through the page cache.
+     pub fn open(path: [:0]const u8) !File {
++        return openAligned(path, alignment);
++    }
++
++    /// `path` read-only with a chosen direct-I/O alignment (512 or 4096 on the NVMes this runs on); direct when its
++    /// file system allows it, else through the page cache. The buffer type stays 4096-aligned, which also satisfies 512.
++    pub fn openAligned(path: [:0]const u8, direct_align: usize) !File {
+         if (builtin.os.tag == .linux) {
+             const fd = std.c.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true, .DIRECT = true });
+-            if (fd >= 0) return .{ .fd = fd, .direct = true };
++            if (fd >= 0) return .{ .fd = fd, .direct = true, .direct_align = direct_align };
+         }
+         const fd = std.c.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true });
+         if (fd < 0) return error.FileNotFound;
+-        return .{ .fd = fd, .direct = false };
++        return .{ .fd = fd, .direct = false, .direct_align = direct_align };
+     }
+ 
+     pub fn close(f: *File) void {
+@@ -42,7 +49,7 @@ pub const File = struct {
+     /// `len` bytes at `offset`, read as their aligned span into `buf`; the result is the requested bytes within it.
+     pub fn read(f: File, buf: Buffer, offset: u64, len: usize) ![]u8 {
+         var ignored: u8 = 0;
+-        return readAt(f, buf, offset, len, &ignored, sysPread);
++        return readAt(f, buf, offset, len, f.direct_align, &ignored, sysPread);
+     }
+ };
+ 
+@@ -50,15 +57,15 @@ fn sysPread(_: *anyopaque, fd: std.c.fd_t, buf: [*]u8, len: usize, offset: u64)
+     return std.c.pread(fd, buf, len, @intCast(offset));
+ }
+ 
+-fn readAt(f: File, buf: Buffer, offset: u64, len: usize, ctx: *anyopaque, pread: *const fn (*anyopaque, std.c.fd_t, [*]u8, usize, u64) isize) ![]u8 {
+-    const lo = std.mem.alignBackward(u64, offset, alignment);
++fn readAt(f: File, buf: Buffer, offset: u64, len: usize, direct_align: usize, ctx: *anyopaque, pread: *const fn (*anyopaque, std.c.fd_t, [*]u8, usize, u64) isize) ![]u8 {
++    const lo = std.mem.alignBackward(u64, offset, direct_align);
+     const want: usize = @intCast(offset + len - lo);
+-    const whole = span(offset, len);
++    const whole: usize = @intCast(std.mem.alignForward(u64, offset + len, direct_align) - lo);
+     if (whole > buf.len) return error.BufferTooSmall;
+     var got: usize = 0;
+     while (got < want) {
+-        // A short O_DIRECT read is retried from the last 4 KiB boundary so the next pread stays aligned.
+-        const at: usize = if (f.direct) std.mem.alignBackward(usize, got, alignment) else got;
++        // A short O_DIRECT read is retried from the last aligned boundary so the next pread stays aligned.
++        const at: usize = if (f.direct) std.mem.alignBackward(usize, got, direct_align) else got;
+         const ask = whole - at;
+         const n = pread(ctx, f.fd, buf.ptr + at, ask, lo + @as(u64, @intCast(at)));
+         if (n < 0) {
+@@ -127,8 +134,8 @@ const Script = struct {
+ 
+ fn direct(script: *Script, out: []u8, offset: u64) !void {
+     var storage: [8192]u8 align(alignment) = undefined;
+-    const f: File = .{ .fd = -1, .direct = true };
+-    const got = try readAt(f, &storage, offset, out.len, script, Script.pread);
++    const f: File = .{ .fd = -1, .direct = true, .direct_align = alignment };
++    const got = try readAt(f, &storage, offset, out.len, alignment, script, Script.pread);
+     @memcpy(out, got);
+ }
+ 
+diff --git a/zig/src/families/dsv41/engram_aio.zig b/zig/src/families/dsv41/engram_aio.zig
+index e3e1997e0..afc486e49 100644
+--- a/zig/src/families/dsv41/engram_aio.zig
++++ b/zig/src/families/dsv41/engram_aio.zig
+@@ -178,7 +178,7 @@ pub const Aio = struct {
+             const rb = if (sc) t.row_s else t.row_w;
+             const row: u64 = @intCast(ids[i]); // checked above
+             const off = (if (sc) t.base_s else t.base_w) + row * rb;
+-            const lo = std.mem.alignBackward(u64, off, block);
++            const lo = std.mem.alignBackward(u64, off, t.direct_align);
+             b.skew[j] = @intCast(off - lo);
+             b.bytes[j] = rb;
+             b.dst[j] = if (out_w) |w| (if (sc) out_s.?[i * t.row_s ..].ptr else w[i * t.row_w ..].ptr) else null;
+@@ -187,7 +187,7 @@ pub const Aio = struct {
+                 .lio_opcode = cmd_pread,
+                 .fildes = @intCast(if (sc) fd_s else fd_w),
+                 .buf = @intFromPtr(a.ring[((a.head + j) % a.slots) * slot ..].ptr),
+-                .nbytes = std.mem.alignForward(u64, off + rb - lo, block),
++                .nbytes = std.mem.alignForward(u64, off + rb - lo, t.direct_align),
+                 .offset = @intCast(lo),
+             };
+             ptrs[j] = &cbs[j];
+diff --git a/zig/src/families/dsv41/engram_io.zig b/zig/src/families/dsv41/engram_io.zig
+index 4041ede81..623faa954 100644
+--- a/zig/src/families/dsv41/engram_io.zig
++++ b/zig/src/families/dsv41/engram_io.zig
+@@ -8,7 +8,7 @@ const dio = @import("core").direct_io;
+ 
+ /// One layer's table: [rows, row_w] FP8 weights and [rows, row_s] E8M0 scales, by file and offset; fd_wd / fd_sd the same
+ /// files through O_DIRECT (-1 where the file system refuses it: the buffered ones serve).
+-pub const Table = struct { fd_w: std.c.fd_t, base_w: u64, row_w: usize, fd_s: std.c.fd_t, base_s: u64, row_s: usize, rows: u64, fd_wd: std.c.fd_t = -1, fd_sd: std.c.fd_t = -1 };
++pub const Table = struct { fd_w: std.c.fd_t, base_w: u64, row_w: usize, fd_s: std.c.fd_t, base_s: u64, row_s: usize, rows: u64, fd_wd: std.c.fd_t = -1, fd_sd: std.c.fd_t = -1, direct_align: usize = dio.alignment };
+ 
+ pub const Tables = struct {
+     gpa: std.mem.Allocator,
+@@ -25,7 +25,10 @@ pub const Tables = struct {
+         var arena = std.heap.ArenaAllocator.init(gpa);
+         defer arena.deinit();
+         const a = arena.allocator();
+-        var halves: std.AutoHashMapUnmanaged(u32, [2]?struct { fd: std.c.fd_t, dfd: std.c.fd_t, base: u64, row: usize, rows: u64 }) = .empty;
++        const use512 = if (std.c.getenv("TF_DS_ENGRAM_DIRECT_512")) |v| std.mem.eql(u8, std.mem.span(v), "1") else false;
++        const direct_align: usize = if (use512) 512 else dio.alignment;
++        if (use512) std.log.info("engram: direct reads ask for 512-byte alignment (TF_DS_ENGRAM_DIRECT_512=1)", .{});
++        var halves: std.AutoHashMapUnmanaged(u32, [2]?struct { fd: std.c.fd_t, dfd: std.c.fd_t, base: u64, row: usize, rows: u64, direct_align: usize }) = .empty;
+         var it = d.iterate();
+         while (try it.next(io)) |e| {
+             if (!std.mem.endsWith(u8, e.name, ".safetensors")) continue;
+@@ -54,18 +57,21 @@ pub const Tables = struct {
+                     if (fd < 0) return error.FileNotFound;
+                     t.fds.appendAssumeCapacity(fd);
+                     opened = fd;
+-                    // and through O_DIRECT where the file system allows it
+-                    var df = dio.File.open(path) catch null;
++                    // and through O_DIRECT where the file system allows it (512B when TF_DS_ENGRAM_DIRECT_512=1)
++                    var df = dio.File.openAligned(path, direct_align) catch null;
+                     if (df) |*f| {
+                         if (f.direct) {
+                             t.fds.appendAssumeCapacity(f.fd);
+                             direct = f.fd;
+-                        } else f.close();
++                        } else {
++                            if (use512) std.log.warn("engram: 512-byte O_DIRECT was refused; buffered reads for this shard", .{});
++                            f.close();
++                        }
+                     }
+                 }
+                 const gop = try halves.getOrPut(a, layer);
+                 if (!gop.found_existing) gop.value_ptr.* = .{ null, null };
+-                gop.value_ptr[which] = .{ .fd = opened.?, .dfd = direct, .base = 8 + n + en.begin, .row = en.cols * en.size, .rows = en.rows };
++                gop.value_ptr[which] = .{ .fd = opened.?, .dfd = direct, .base = 8 + n + en.begin, .row = en.cols * en.size, .rows = en.rows, .direct_align = direct_align };
+             }
+         }
+         var hv = halves.iterator();
+@@ -73,7 +79,7 @@ pub const Tables = struct {
+             const w = kv.value_ptr[0] orelse return error.MissingEngramTable;
+             const s = kv.value_ptr[1] orelse return error.MissingEngramTable;
+             if (w.rows != s.rows) return error.BadEngramTable;
+-            try t.layers.put(gpa, kv.key_ptr.*, .{ .fd_w = w.fd, .base_w = w.base, .row_w = w.row, .fd_s = s.fd, .base_s = s.base, .row_s = s.row, .rows = w.rows, .fd_wd = w.dfd, .fd_sd = s.dfd });
++            try t.layers.put(gpa, kv.key_ptr.*, .{ .fd_w = w.fd, .base_w = w.base, .row_w = w.row, .fd_s = s.fd, .base_s = s.base, .row_s = s.row, .rows = w.rows, .fd_wd = w.dfd, .fd_sd = s.dfd, .direct_align = w.direct_align });
+         }
+         return t;
+     }
+@@ -120,8 +126,8 @@ fn layerOf(name: []const u8) !u32 {
+ pub const direct_row_max = 2 * dio.alignment;
+ 
+ /// A row through an O_DIRECT descriptor (read_row_direct): its aligned span into `bounce`, then the row copied out.
+-fn readDirect(fd: std.c.fd_t, bounce: []align(dio.alignment) u8, out: []u8, at: u64) !void {
+-    const f: dio.File = .{ .fd = fd, .direct = true };
++fn readDirect(fd: std.c.fd_t, bounce: []align(dio.alignment) u8, out: []u8, at: u64, direct_align: usize) !void {
++    const f: dio.File = .{ .fd = fd, .direct = true, .direct_align = direct_align };
+     @memcpy(out, try f.read(bounce, at, out.len));
+ }
+ 
+@@ -225,10 +231,10 @@ pub const Pool = struct {
+                 const w = j.out_w[i * j.t.row_w ..][0..j.t.row_w];
+                 const s = j.out_s[i * j.t.row_s ..][0..j.t.row_s];
+                 if (j.direct and j.t.fd_wd >= 0) {
+-                    readDirect(j.t.fd_wd, &bounce, w, j.t.base_w + id * j.t.row_w) catch j.failed.store(true, .monotonic);
++                    readDirect(j.t.fd_wd, &bounce, w, j.t.base_w + id * j.t.row_w, j.t.direct_align) catch j.failed.store(true, .monotonic);
+                 } else preadAll(j.t.fd_w, w, j.t.base_w + id * j.t.row_w) catch j.failed.store(true, .monotonic);
+                 if (j.direct and j.t.fd_sd >= 0) {
+-                    readDirect(j.t.fd_sd, &bounce, s, j.t.base_s + id * j.t.row_s) catch j.failed.store(true, .monotonic);
++                    readDirect(j.t.fd_sd, &bounce, s, j.t.base_s + id * j.t.row_s, j.t.direct_align) catch j.failed.store(true, .monotonic);
+                 } else preadAll(j.t.fd_s, s, j.t.base_s + id * j.t.row_s) catch j.failed.store(true, .monotonic);
+             } else j.failed.store(true, .monotonic);
+             if (j.finished.fetchAdd(1, .acq_rel) + 1 == j.ids.len) {
