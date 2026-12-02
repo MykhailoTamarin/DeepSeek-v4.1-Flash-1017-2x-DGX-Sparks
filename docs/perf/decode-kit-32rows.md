@@ -16,6 +16,12 @@ The v1 test (`perf/decode-k5-32rows`, 2026-12-02) was rejected:
 
 The published kit has Triton variants only through 16 rows. This branch adds a host-side builder for the 17..32-row variants and keeps the `ROUND_ROWS=16..32` config from the v1 branch.
 
+> **Round 2 result (2026-12-02): BLOCKED, not measured.** `scripts/build-kit-32rows.sh` reached `build_kit.sh` step 6, then `aot_extra.py` failed at its first import: `ModuleNotFoundError: No module named 'tensorfold'`. The `TF_REF` checkout (`deepseek-v41-zig`, `fbbc971`) has **0 Python files**; the served image has no `tensorfold` either; the kit repo has no Python tree. The tree exists only on the `deepseek-v41-tp2` branch, which does not contain `fbbc971`. The build died before touching the served kit.
+>
+> A read-only audit with the engine's `kit_variants.py` found 53 distinct row-dependent launches for rounds 1..32 and **18 missing**; the 24/32-row gates would still take the 16+8 split that produced the −55% result in round 1.
+>
+> Unblock by pointing step 6 at a `deepseek-v41-tp2` checkout at a commit matching `KIT_REF abe07c7` (or baking that Python tree into the build image), then rerun the native-kit test. Until then, this is **BLOCKED**, not a performance reject.
+
 ## What changed
 
 - `scripts/build-kit-32rows.sh`: clones the engine at `TF_REF`, applies this recipe's `zig/patches/*.patch`, and runs the engine's `tools/dsv41-zig/build_kit.sh` with `BASE_KIT` + `EXTRA_ROWS=32`. It produces a new kit folder with an updated `MANIFEST`.
