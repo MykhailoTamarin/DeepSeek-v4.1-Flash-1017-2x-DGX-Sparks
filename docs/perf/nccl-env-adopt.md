@@ -3,7 +3,7 @@
 Branch: `perf/nccl-env-adopt`  
 Base: `perf/nccl-env` (which is based on `develop` @ `1ed4604`)  
 Type: **config + docs**, no image rebuild  
-Measured gain: +1.3–1.5% cold prefill; decode unchanged.
+Measured gain: **+1.5–1.7% cold prefill; decode unchanged**. Confirmed in round 2 and live on the pair.
 
 ## Measured result (2026-12-02, Spark pair)
 
@@ -25,6 +25,20 @@ Bisect:
 - No single variable reproduces the full gain; it is superadditive. `CROSS_NIC` adds only the 128K part.
 
 Blocker: `NCCL_PROTO='^LL128'` is refused by `scripts/nodes.sh` (allowlist rejects `^`; `./start.sh` dies "nothing started"). The measured bundle therefore used `NCCL_PROTO=Simple`, which was neutral. Nothing is lost by leaving `NCCL_PROTO` unset.
+
+## Round 2 confirmation (2026-12-02, 5-rep A/B)
+
+Same setup; baseline A2 and bundle B2, 5 reps:
+
+| run | 8K | 32K | 64K | 128K |
+|---|---:|---:|---:|---:|
+| baseline A2 | 2207 | 2398 | 2415 | 2333 |
+| bundle B2 | 2240 | 2436 | 2454 | 2373 |
+| delta | +1.5% | +1.6% | +1.6% | +1.7% |
+
+Decode/TTFT flat: C1 61.5 / 128.1 / 90.8, C4 structured 321.7, TTFT 121/151/200/253 ms. `exact.py` 44/44 IDENTICAL, validate passed, toolcheck OK, needle 82.3 s CORRECT. The four `NCCL_*` values were confirmed on both ranks; no NCCL/memguard/stall/pair-broken event.
+
+**Verdict: KEEP (confirmed).** This is what the pair is running now.
 
 ## What changed
 
