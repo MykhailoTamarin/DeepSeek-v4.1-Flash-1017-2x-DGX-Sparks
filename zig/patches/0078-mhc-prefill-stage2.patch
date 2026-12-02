@@ -1,0 +1,252 @@
+# perf/mhc-prefill-fusion-stage2a: cubin loader/launcher and host RNE-TF32 fn packer.
+#
+# Stage 2a only. Adds `mhc_prefill.zig` (loads the reference cubin, launches mhc_prefill_mega/li_mega, packs
+# hc_attn/hc_ffn fn_w [24, K] f32 into the kernel's stage-major RNE-TF32 fnp layout) and imports it in dsv41.zig.
+# It does not replace hcPrePf yet; the engine integration, switch, buffers and bitwise self-check are stage 2b.
+# The packer is CPU-only and tested against zero and one-value cases; the Spark agent must compare a real fn_w
+# packing against the reference mhc_det.pack_fn before the integration. Apply after `0074-ladder-checkpoints.patch`.
+diff --git a/zig/src/families/dsv41/dsv41.zig b/zig/src/families/dsv41/dsv41.zig
+index 97c978474..f455848fa 100644
+--- a/zig/src/families/dsv41/dsv41.zig
++++ b/zig/src/families/dsv41/dsv41.zig
+@@ -28,6 +28,7 @@ pub const tri_index = @import("tri_index.zig");
+ pub const tri_attn = @import("tri_attn.zig");
+ pub const tri_markov = @import("tri_markov.zig");
+ pub const tri_hc = @import("tri_hc.zig");
++pub const mhc_prefill = @import("mhc_prefill.zig");
+ pub const exl3_prefill = @import("exl3_prefill.zig");
+ pub const ops = @import("ops.zig");
+ pub const exl3_experts = @import("exl3_experts.zig");
+@@ -88,6 +89,7 @@ test {
+     refAll(tri_attn);
+     refAll(tri_markov);
+     refAll(tri_hc);
++    refAll(mhc_prefill);
+     refAll(exl3_prefill);
+     refAll(ops);
+     refAll(exl3_experts);
+diff --git a/zig/src/families/dsv41/mhc_prefill.zig b/zig/src/families/dsv41/mhc_prefill.zig
+new file mode 100644
+index 000000000..cbfbc1269
+--- /dev/null
++++ b/zig/src/families/dsv41/mhc_prefill.zig
+@@ -0,0 +1,219 @@
++//! Stage-2 scaffolding for the fused mHC prefill kernel: cubin loader/launcher and the host-side RNE-TF32 fn packer.
++//! This file does not replace the current hcPrePf path yet; it is the first half of the port. The engine integration
++//! (switch, buffers, bitwise self-check) is the next patch.
++const std = @import("std");
++const cuda = @import("cuda");
++
++pub const splits: usize = 16;
++pub const stage_kb: usize = 2;
++pub const pk_kb_bytes: usize = 1280;
++pub const blocks_per_stage: usize = splits * 3;
++
++/// The cubin's kernels. The cubin is built by scripts/build-mhc-prefill.sh from zig/mhc_prefill.cu.
++pub const Kernels = struct {
++    module: cuda.Module,
++    mega: cuda.Function,
++    li_mega: cuda.Function,
++    post_li: cuda.Function,
++    coef: cuda.Function,
++
++    pub fn load(d: *const cuda.Driver, cubin: []const u8) !Kernels {
++        var m = try cuda.Module.load(d, cubin);
++        errdefer m.unload();
++        return .{
++            .module = m,
++            .mega = try m.function("mhc_prefill_mega"),
++            .li_mega = try m.function("mhc_prefill_li_mega"),
++            .post_li = try m.function("mhc_prefill_post_li"),
++            .coef = try m.function("mhc_prefill_coef"),
++        };
++    }
++
++    pub fn unload(k: *Kernels) void {
++        k.module.unload();
++        k.* = undefined;
++    }
++};
++
++fn launch(f: cuda.Function, s: cuda.Stream, rows: usize, a: *cuda.Args) !void {
++    if (rows == 0) return;
++    try cuda.launch.launch(f, .{ .grid = .{ .x = @intCast((rows + 15) / 16), .y = 1, .z = 1 }, .block = .{ .x = 256 } }, s, a);
++}
++
++/// mhc_prefill_mega: fused post + layer_input RMSNorm + TF32 prenorm GEMM + Sinkhorn. `pre_mix_in` may be 0.
++/// The pointers are device addresses; `fnp` is the packed layout from `packFn`.
++pub fn mega(
++    k: *const Kernels,
++    s: cuda.Stream,
++    comb_prev: u64,
++    post_prev: u64,
++    resid_in: u64,
++    xin: u64,
++    pre_mix_in: u64,
++    norm_w: u64,
++    fnp: u64,
++    hc_scale: u64,
++    hc_base: u64,
++    resid_out: u64,
++    layer_input: u64,
++    post_out: u64,
++    comb_out: u64,
++    pre_out: u64,
++    rows: usize,
++    norm_eps: f32,
++    rms_eps: f32,
++    hc_pre_eps: f32,
++    sk_eps: f32,
++    post_mult: f32,
++    sk_repeat: usize,
++) !void {
++    var a: cuda.Args = .{};
++    a.add(comb_prev);
++    a.add(post_prev);
++    a.add(resid_in);
++    a.add(xin);
++    a.add(pre_mix_in);
++    a.add(norm_w);
++    a.add(fnp);
++    a.add(hc_scale);
++    a.add(hc_base);
++    a.add(resid_out);
++    a.add(layer_input);
++    a.add(post_out);
++    a.add(comb_out);
++    a.add(pre_out);
++    a.add(@as(c_int, @intCast(rows)));
++    a.add(norm_eps);
++    a.add(rms_eps);
++    a.add(hc_pre_eps);
++    a.add(sk_eps);
++    a.add(post_mult);
++    a.add(@as(c_int, @intCast(sk_repeat)));
++    try launch(k.mega, s, rows, &a);
++}
++
++/// mhc_prefill_li_mega: the layer-input-only variant (no post), same fnp layout.
++pub fn liMega(
++    k: *const Kernels,
++    s: cuda.Stream,
++    resid_in: u64,
++    pre_mix_in: u64,
++    norm_w: u64,
++    fnp: u64,
++    hc_scale: u64,
++    hc_base: u64,
++    layer_input: u64,
++    post_out: u64,
++    comb_out: u64,
++    pre_out: u64,
++    rows: usize,
++    norm_eps: f32,
++    rms_eps: f32,
++    hc_pre_eps: f32,
++    sk_eps: f32,
++    post_mult: f32,
++    sk_repeat: usize,
++) !void {
++    var a: cuda.Args = .{};
++    a.add(resid_in);
++    a.add(pre_mix_in);
++    a.add(norm_w);
++    a.add(fnp);
++    a.add(hc_scale);
++    a.add(hc_base);
++    a.add(layer_input);
++    a.add(post_out);
++    a.add(comb_out);
++    a.add(pre_out);
++    a.add(@as(c_int, @intCast(rows)));
++    a.add(norm_eps);
++    a.add(rms_eps);
++    a.add(hc_pre_eps);
++    a.add(sk_eps);
++    a.add(post_mult);
++    a.add(@as(c_int, @intCast(sk_repeat)));
++    try launch(k.li_mega, s, rows, &a);
++}
++
++/// The packed `fnp` size for a fn with K = fn.len / 24 columns: stage-major [stage][48][kb_in_stage][1280].
++pub fn packedLen(k: usize) !usize {
++    if (k % (64 * splits) != 0) return error.BadK;
++    const kbps = k / (64 * splits);
++    const stages = (kbps + stage_kb - 1) / stage_kb;
++    var n: usize = 0;
++    for (0..stages) |stage| {
++        const lo = stage * stage_kb;
++        const kb_n = @min(stage_kb, kbps - lo);
++        n += blocks_per_stage * kb_n * pk_kb_bytes;
++    }
++    return n;
++}
++
++/// pack_fn from the reference mhc_det.py: fn [24, K] f32 -> the kernel's stage-major packed RNE-TF32 bytes.
++/// `out` must be exactly `packedLen(K)` bytes; it is zeroed first (the low nibbles of odd i are OR'd in).
++pub fn packFn(w: []const f32, out: []u8) !void {
++    if (w.len % 24 != 0) return error.BadRows;
++    const k = w.len / 24;
++    const kbps = k / (64 * splits);
++    if (k % (64 * splits) != 0) return error.BadK;
++    if (out.len != try packedLen(k)) return error.BadOut;
++    @memset(out, 0);
++    var stage_base: usize = 0;
++    const stages = (kbps + stage_kb - 1) / stage_kb;
++    for (0..stages) |stage| {
++        const lo_kb = stage * stage_kb;
++        const kb_n = @min(stage_kb, kbps - lo_kb);
++        for (0..blocks_per_stage) |block| {
++            const s = block / 3;
++            const nt = block % 3;
++            const block_base = stage_base + block * kb_n * pk_kb_bytes;
++            for (0..kb_n) |j| {
++                const kb = lo_kb + j;
++                const base = block_base + j * pk_kb_bytes;
++                for (0..32) |lane| {
++                    for (0..16) |i| {
++                        const row = nt * 8 + (lane >> 2);
++                        const col = (s * kbps + kb) * 64 + (i >> 1) * 8 + (lane & 3) + 4 * (i & 1);
++                        const bits: u32 = @bitCast(w[row * k + col]);
++                        const rounded = (bits + 0xFFF + ((bits >> 13) & 1)) & ~@as(u32, 0x1FFF);
++                        const hi: u16 = @truncate(rounded >> 16);
++                        const hi_index = ((i >> 3) * 32 + lane) * 8 + (i & 7);
++                        out[base + hi_index * 2] = @truncate(hi & 0xFF);
++                        out[base + hi_index * 2 + 1] = @truncate(hi >> 8);
++                        const nib: u8 = @truncate((rounded >> 13) & 0x7);
++                        const lo_index = lane * 8 + (i >> 1);
++                        if (i & 1 == 0) out[base + 1024 + lo_index] = nib else out[base + 1024 + lo_index] |= nib << 4;
++                    }
++                }
++            }
++        }
++        stage_base += blocks_per_stage * kb_n * pk_kb_bytes;
++    }
++}
++
++test "packFn size and zero input" {
++    const k = 64 * splits;
++    const w = try std.testing.allocator.alloc(f32, 24 * k);
++    defer std.testing.allocator.free(w);
++    @memset(w, 0);
++    const out = try std.testing.allocator.alloc(u8, try packedLen(k));
++    defer std.testing.allocator.free(out);
++    try packFn(w, out);
++    for (out) |b| try std.testing.expectEqual(@as(u8, 0), b);
++    try std.testing.expectEqual(@as(usize, blocks_per_stage * pk_kb_bytes), out.len);
++}
++
++test "packFn writes the RNE-TF32 high half of one value" {
++    const k = 64 * splits;
++    const w = try std.testing.allocator.alloc(f32, 24 * k);
++    defer std.testing.allocator.free(w);
++    @memset(w, 0);
++    w[0] = 1.0; // row 0, col 0 -> s=0, nt=0, kb=0, i=0, lane=0
++    const out = try std.testing.allocator.alloc(u8, try packedLen(k));
++    defer std.testing.allocator.free(out);
++    try packFn(w, out);
++    // hi = 0x3f80, little-endian; low nibble 0.
++    try std.testing.expectEqual(@as(u8, 0x80), out[0]);
++    try std.testing.expectEqual(@as(u8, 0x3f), out[1]);
++    try std.testing.expectEqual(@as(u8, 0), out[1024]);
++}
