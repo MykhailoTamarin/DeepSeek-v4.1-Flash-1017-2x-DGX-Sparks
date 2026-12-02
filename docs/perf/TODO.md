@@ -28,7 +28,7 @@ Updated: 2026-12-02 after round 2. No Spark benchmarks were run from the Pi.
 
 ## Decisions / next actions
 
-- [ ] Decide whether to merge/cherry-pick `perf/nccl-env-adopt` into `develop`; it is the only confirmed keep.
+- [x] Merged `perf/nccl-env-adopt` into `develop` at `c3af0ab` (`perf: adopt measured NCCL prefill bundle (+1.5-1.7%)`); pushed.
 - [x] Record round 2 verdicts in the branch docs and TODO.
 - [ ] Do **not** merge `perf/prefill-pass-8192-v2`; keep as evidence. The cold-boot cliff and ~2.2 GiB headroom loss outweigh ~+1% warm gain.
 - [ ] Native 24/32-row kit is **blocked**, not a performance reject. Only unblock if C4 structured is a priority:
