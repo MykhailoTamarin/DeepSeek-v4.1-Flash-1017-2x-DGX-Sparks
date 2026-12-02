@@ -1,9 +1,11 @@
-# perf/prefill-pass-8192 — 8,192-row prompt passes
+# perf/prefill-pass-8192-v2 — 8,192-row prompt passes, AIO ring fixed
 
-Branch: `perf/prefill-pass-8192`  
+Branch: `perf/prefill-pass-8192-v2`  
 Base: `develop` @ `1ed4604`  
-Type: **engine patch** (`0075-pass-rows-8192.patch`), image rebuild required  
+Type: **engine patches** (`0075-pass-rows-8192.patch`, `0076-pass-rows-aio-slots.patch`), image rebuild required  
 Expected: 5–15% cold prefill at 16K+; 4K roughly unchanged; memory risk is the main concern.
+
+> v1 result (2026-12-02): the feature did not run. Every pass over 4,096 rows failed with `TooManyRows` (rank 1 `{"follow_refused":"TooManyRows"}`) because the two prompt Engram AIO rings were left at 4,096 slots; 8,192 rows need 16,384 reads. v2 sizes both rings for `2 * pass_rows_max`. The v1 memory cost was already visible: arena 3053→5486 MiB, scratch 1913→3826 MiB, MemAvailable after load 8.4/9.9→6.3/7.5 GiB.
 
 ## Hypothesis
 
@@ -18,15 +20,18 @@ This branch raises the served prompt pass ceiling to 8,192 rows. The **default i
   - makes `pass_rows` default to 8,192 and lets `TF_DS_PASS_ROWS=8192` through (`passRows` checks `pass_rows_max`, not `chunk_rows`);
   - sizes the prompt chunk, `prompt2d.Two`, `EngramHost`, host position tables and Engram read-ahead for 8,192 rows;
   - keeps `chunk_rows = 4096` and `resume_rows = 2048`.
+- `0076-pass-rows-aio-slots.patch`:
+  - sizes both prompt Engram AIO rings (`m.paio`, `m.paio2`) for `2 * pass_rows_max` = 16,384 slots (128 MiB each);
+  - fixes the v1 `TooManyRows` on every pass over 4,096 rows; the decode-round ring is unchanged.
 - `docs/configuration.md` updated: `TF_DS_PASS_ROWS` range is 2,048..8,192; default 8,192; `PROMPT_ALIAS=1` scratch is roughly 3.8 GiB at 8,192 rows.
-- `zig/patches/README.md` has the new patch row.
+- `zig/patches/README.md` has the 0075 and 0076 rows.
 
 The pass still runs 2,048 rows below `TF_DS_PASS_FROM=8192`; a 4K prompt is unchanged. A 16K prompt runs 2,048-row passes to 8,192, then 8,192-row passes. `POOL` must be a multiple of 8,192; `2236416` is.
 
 ## Host checks on the Pi
 
 ```sh
-cd /home/pi/tmp/opencode/worktrees/engine-perf-base   # patched engine with 0075
+cd /home/pi/tmp/opencode/worktrees/engine-perf-v2   # patched engine with 0075 + 0076
 zig build test
 zig/tests/server/zig_test.sh   # if the host suite is available
 ```
@@ -44,7 +49,7 @@ No GPU or Spark command is run on the Pi.
 
 1. Build the branch image on the head. Keep the checkpoint, kit, `.env`, GPU clocks, `CONTEXT`, `POOL`, `PARALLEL`, `MAX_TOKENS` and `SPILL_GIB` identical to the `develop` baseline.
 2. Boot the baseline image and record cold prefill 8K/32K/64K/128K, 3 reps, fixed salt. Also record decode C1/C4 and short TTFT to check for regressions.
-3. Boot the branch image with `TF_DS_PASS_ROWS=8192` (or unset, which now defaults to 8,192), `TF_DS_PASS_FROM=8192`, `PROMPT_ALIAS=1`, and repeat the same cells on a fresh server.
+3. Boot the branch image with `TF_DS_PASS_ROWS=8192` (or unset, which now defaults to 8,192), `TF_DS_PASS_FROM=8192`, `PROMPT_ALIAS=1`, and repeat the same cells on a fresh server. v2 should no longer return `TooManyRows`; if it does, capture rank 1's `follow_refused` line and stop.
 4. Watch memory closely:
    - `MemAvailable` on both nodes before, during and after the long prompts;
    - arena size and the “prompt pass's scratch” log line;
@@ -54,7 +59,7 @@ No GPU or Spark command is run on the Pi.
 
 ## Gates
 
-- `tools/exact.py` 36/36 identical.
+- `tools/exact.py` 44/44 identical (36 prompt cases + 8 concurrent/solo cases on this kit).
 - `tools/validate.py`, `tools/toolcheck.py`, `tools/needle.py` pass.
 - Prefill gain must exceed the run-to-run noise, and every branch run must beat the baseline median. The expected gain is on 16K+; 4K should be neutral.
 - Decode and short TTFT must not regress beyond the same noise.
