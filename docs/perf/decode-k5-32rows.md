@@ -73,7 +73,7 @@ No GPU or Spark command is run on the Pi.
 
 ## Gates
 
-- `tools/exact.py` 36/36 identical to the baseline for the same prompts. If the deeper depth changes greedy bits on a near-tie, record it and compare top-2 margins; do not silently accept a divergence.
+- `tools/exact.py` 44/44 identical (36 prompt cases + 8 concurrent/solo cases on this kit) to the baseline for the same prompts. If the deeper depth changes greedy bits on a near-tie, record it and compare top-2 margins; do not silently accept a divergence.
 - `validate.py` and `toolcheck.py` pass.
 - C4 structured gain must exceed the run-to-run noise and every 32-row run must beat the baseline median.
 - C4 prose and C1 must not regress beyond the same noise. If prose regresses, report the tradeoff; do not promote a structured-only win as a universal default.
