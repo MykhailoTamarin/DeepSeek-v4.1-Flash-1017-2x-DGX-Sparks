@@ -53,7 +53,7 @@ export NCCL_LL128_BUFFSIZE=262144
 
 ## Gates
 
-- `tools/exact.py` 36/36 identical.
+- `tools/exact.py` 44/44 identical (36 prompt cases + 8 concurrent/solo cases on this kit).
 - `tools/validate.py`, `tools/toolcheck.py`, `tools/needle.py` pass.
 - No NCCL timeout, hang, or pair-broken event in either rank's log.
 - No memguard kill; `MemAvailable` stays above the existing floor.
