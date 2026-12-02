@@ -91,7 +91,7 @@ Check both ranks' logs for `memguard`, `stall`, `pair-broken`, `DISABLED`, NCCL 
 
 ## Gates
 
-- `exact.py` 36/36 identical, or report every divergence with the top-2 margins. Deeper decode depth can change near-ties; do not silently accept it.
+- `exact.py` 44/44 identical (36 prompt cases + 8 concurrent/solo cases on this kit), or report every divergence with the top-2 margins. Deeper decode depth can change near-ties; do not silently accept it.
 - `validate.py` and `toolcheck.py` pass.
 - No memguard kill, OOM, swap-out spike, stall or pair-broken event.
 - Prefill gain must exceed run-to-run noise and every branch run must beat the baseline median.
