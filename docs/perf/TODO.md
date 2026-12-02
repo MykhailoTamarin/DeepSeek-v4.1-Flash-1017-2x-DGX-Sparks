@@ -1,42 +1,52 @@
 # perf TODO — branches and Spark validation
 
-Updated: 2026-12-02. No Spark benchmarks were run from the Pi.
-
-## First round (measured 2026-12-02)
-
-| Branch | Verdict | Evidence |
-|---|---|---|
-| `perf/nccl-env` | **KEEP candidate**: +1.3–1.5% prefill, decode unchanged | `runs/perf/` (`RESULTS.md`, `SESSION.md`) |
-| `perf/decode-k5-32rows` | **REJECT**: C4 structured −54.9%; 24-row split had no native variant, acceptance collapsed | `runs/perf/` |
-| `perf/prefill-pass-8192` | **REJECT as tested**: `TooManyRows` on every pass >4,096 rows | `runs/perf/` |
+Updated: 2026-12-02 after round 2. No Spark benchmarks were run from the Pi.
 
 `exact.py` on this kit is **44/44** (36 prompt + 8 concurrent/solo), not 36.
 
-## Follow-up branches
+## Round 1
 
-| Branch | Type | What it changes | Agent test doc | Status |
-|---|---|---|---|---|
-| `perf/nccl-env-adopt` | config + docs | adopts the measured NCCL bundle without untestable `NCCL_PROTO` | `docs/perf/nccl-env-adopt.md` | committed, agent confirmation pending |
-| `perf/prefill-pass-8192-v2` | engine patches `0075`+`0076` | sizes both prompt Engram AIO rings for 8,192 rows; fixes v1 `TooManyRows` | `docs/perf/prefill-pass-8192.md` | committed, host test run, agent retest pending |
-| `perf/decode-kit-32rows` | config + kit tooling | native 17..32-row kit builder; same `ROUND_ROWS=32` config | `docs/perf/decode-kit-32rows.md` | committed, `bash -n` passes, agent test pending |
+| Branch | Verdict | Evidence |
+|---|---|---|
+| `perf/nccl-env` | **KEEP candidate**: +1.3–1.5% prefill, decode unchanged | `runs/perf/` |
+| `perf/decode-k5-32rows` | **REJECT**: C4 structured −54.9%; 24-row split had no native variant, acceptance collapsed | `runs/perf/` |
+| `perf/prefill-pass-8192` | **REJECT as tested**: `TooManyRows` on every pass >4,096 rows | `runs/perf/` |
+
+## Round 2
+
+| Branch | Verdict | Evidence |
+|---|---|---|
+| `perf/nccl-env-adopt` | **KEEP (confirmed)**: +1.5–1.7% prefill at 8K–128K, decode/TTFT flat, exact 44/44, no NCCL/memguard/stall/pair-broken event. **Live on the pair.** | `runs/perf/nccl-env-adopt/` |
+| `perf/prefill-pass-8192-v2` | **REJECT as a default**: 8,192 passes run after `0076`, but warm gain is only ~+1% (8K −0.2%, 32K +0.4…+1.3%, 64K +0.9…+1.8%, 128K +0.8…+2.2%); arena 3,053→5,486 MiB, scratch 1,913→3,826 MiB, ~2.2 GiB less headroom; first boot after rebuild 64K −24%, 128K −13% (cold Engram cache). 4,096 control matches develop. | `runs/perf/prefill-pass-8192-v2/` |
+| `perf/decode-kit-32rows` | **BLOCKED**: `build_kit.sh` step 6 → `aot_extra.py` → `ModuleNotFoundError: tensorfold`; `TF_REF` (`deepseek-v41-zig`, `fbbc971`) has 0 Python files, the image has no `tensorfold`, the kit repo has no Python tree. The tree exists only on `deepseek-v41-tp2`, which does not contain `fbbc971`. Kit audit: 53 row-dependent launches 1..32, 18 missing; the 24/32-row gates would still split 16+8. | `runs/perf/decode-kit-32rows/` (`build-kit.log`, `kit-audit.txt`) |
+
+## Current live state
+
+- Serve: `perf/nccl-env-adopt` + NCCL bundle, image `9a3a1f100bf5`, spill 64 "the ranks agreed", 10.0/11.3 GiB, `/health` ok, smoke DEPLOYMENT OK, both containers Up.
+- Kit untouched; published `MANIFEST` sha256 `8c6dcb71…`, backup at `~/.cache/dsv41-tensorfold/kit-abe07c7d-orig`.
+- `.env` only `API_KEY=0`; `LOCAL.md` updated, nothing committed; no checkpoints/caches/images/worktrees deleted; v2 image `6655aad042b4` and v1 `f926bb8adc8e` left in place.
+
+## Decisions / next actions
+
+- [ ] Decide whether to merge/cherry-pick `perf/nccl-env-adopt` into `develop`; it is the only confirmed keep.
+- [x] Record round 2 verdicts in the branch docs and TODO.
+- [ ] Do **not** merge `perf/prefill-pass-8192-v2`; keep as evidence. The cold-boot cliff and ~2.2 GiB headroom loss outweigh ~+1% warm gain.
+- [ ] Native 24/32-row kit is **blocked**, not a performance reject. Only unblock if C4 structured is a priority:
+  - point `build_kit.sh` step 6 at a `deepseek-v41-tp2` checkout at a commit matching `KIT_REF abe07c7`, or bake that Python tree into the build image;
+  - then rerun `perf/decode-kit-32rows`; if acceptance still collapses, reject.
+- [ ] Next performance branches (not created yet):
+  - `perf/mhc-prefill-fusion` — bit-exact `mhc_prefill_post_li` + `coef`/`mega`.
+  - `perf/moe-prefill-tc` — tensor-core EXL3 routed-MoE prefill kernel; tolerance self-check and new baseline.
+  - `perf/engram-512b` — 512-byte O_DIRECT Engram spans, wider read-ahead, dedup, async chunk-0.
+  - `perf/p2b-wide` — only if a native 24/32-row decode path is unblocked and still shows a split-path loss.
+  - `perf/sparse-markov` — top-k 1024 gathered Markov bias.
+  - `perf/attention-indexer` or `perf/mxfp8-dense` — only after the prefill phase profile says attention/indexer or dense EXL3 is the bottleneck.
 
 ## Agent prompts
 
 - [x] First-round prompt: `docs/perf/AGENT-TEST-PROMPT.md`.
 - [x] Follow-up prompt: `docs/perf/AGENT-TEST-PROMPT-FOLLOWUP.md`.
-- [ ] Push the follow-up branches.
-- [ ] Agent runs `perf/nccl-env-adopt`, `perf/prefill-pass-8192-v2`, `perf/decode-kit-32rows`.
-- [ ] Collect evidence under `runs/perf/<branch>/`; mark keep/reject/follow-up.
-- [ ] Update this TODO with the verdicts.
-
-## Next branches (not created yet)
-
-- [ ] `perf/mhc-prefill-fusion` — bit-exact `mhc_prefill_post_li` + `coef`/`mega`.
-- [ ] `perf/moe-prefill-tc` — tensor-core EXL3 routed-MoE prefill kernel; tolerance self-check and new baseline.
-- [ ] `perf/engram-512b` — 512-byte O_DIRECT Engram spans, wider read-ahead, dedup, async chunk-0.
-- [ ] `perf/p2b-wide` — native 24/32-row decode MoE kernel, only if the native-kit branch still shows a split-path loss.
-- [ ] `perf/sparse-markov` — top-k 1024 gathered Markov bias.
-- [ ] `perf/attention-indexer` or `perf/mxfp8-dense` — only after the prefill phase profile says attention/indexer or dense EXL3 is the bottleneck.
+- [x] Both rounds executed; evidence under `runs/perf/`.
 
 ## Host-side checks already run on the Pi
 
