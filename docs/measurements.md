@@ -78,6 +78,36 @@ Clean prefill on fresh servers, salt `clean-ab-2`, 3 reps, all cached 0:
 
 Decode and multi-stream: 59.34 -> 60.47 tok/s at one stream, 60.60 -> 60.88 at two, 69.37 -> 71.23 at four, aggregate 117.46 -> 120.63. These deltas (+0.5% to +2.7%) are at the scale of the pair's run-to-run noise (develop-vs-develop was -2.6% to +1.4% prefill and -1.8% decode), so they are not claimed as a gain. `tools/exact.py` was 36/36 identical; `toolcheck` and `validate` passed; no memguard, OOM or pair-broken events.
 
+### Candidate pool mask bits (`0075`)
+
+`0075` stores the candidate pool's per-row block mask one bit a block (`u32 [cap, ceil(pool_ms/32)]`) instead of one
+byte a block, so the prompt pass's mask shrinks 8x. Measured on this pair (`POOL=2236416`, window 1,048,576,
+`chunk_rows=4096`, 65 patches, spill 64, NCCL bundle, `PARALLEL=4`):
+
+| | 64 patches (`9a3a1f100bf5`) | `0075` (`5f093eacf193`) |
+| --- | ---: | ---: |
+| pool mask buffer | 512 MiB | 64 MiB |
+| pass scratch (buffers / shared regions) | 4,702 / 1,913 MiB | 4,253 / 1,800 MiB |
+| arena | 3,053 MiB | 2,940 MiB |
+| MemAvailable after load | 9.8 GiB | 10.2 GiB |
+
+The mask covers the window (`request_cap` 1,048,576 -> 131,072 blocks of 8), not `POOL`, so it is 512 MiB and not the
+1.07 GiB the patch first assumed; shared region 1 is also shared with the keys (128 MiB) and Engram's scratch, which is
+why the arena moves by 113 MiB rather than by the mask's 448 MiB. Cold prefill on fresh servers, salt `0075-ab`, 3
+reps, all cached 0:
+
+| tok/s | 8K | 32K | 64K | 128K |
+| --- | ---: | ---: | ---: | ---: |
+| 64 patches | 2,247 | 2,413 | 2,436 | 2,262 |
+| `0075` | 2,235 | 2,409 | 2,424 | 2,256 |
+| delta | -0.54% | -0.19% | -0.48% | -0.29% |
+
+`tools/exact.py` was 44/44 identical (same salt and shapes); `toolcheck` and both smoke replies passed. The two new
+kernels were checked against the u8 pair they replace and a CPU reference on 10 shapes (plain, masked, -inf blocks,
+ties, zeros, `nb` under 32 and not a multiple of 32): 40/40 checks, 0 differences. `zrec_torchlab.py`'s reference half
+needs the `tensorfold.families.deepseek_v41` Python package, which neither the repo nor the image carries, so that
+script's u8 case could not be run either.
+
 These need **Engram's tables on local disk on both Sparks**: with the head reading them over NFS (`HEAD_ENGRAM_DIR` unset
 and a remote `HF_CACHE`) a random 4 KiB read took ~940 us against ~90 us from local disk, and prefill was ~690-890 tok/s.
 BertholomusAI's figures for the earlier checkpoint on two Sparks (decode 89.8 / 59.0 / 106.6 tok/s for code / prose /

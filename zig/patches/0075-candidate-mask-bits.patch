@@ -1,13 +1,18 @@
 # 0075-candidate-mask-bits: the candidate pool's per-row block mask is stored one bit a block (u32 [cap,
-# ceil(pool_ms/32)]) instead of one byte a block, with bit variants of pool_pick and apply_pool. At POOL=2236416 and
-# chunk_rows=4096 the mask drops from 1.07 GiB to 136.5 MiB; shared region 1 (pool + keys 128 MiB) drops from ~1.07 GiB
-# to ~136.5 MiB, ~956 MiB less prompt scratch. The mask is a boolean: the bits and the u8 mask set the same blocks and
-# apply_pool writes the same -inf, so the reply is bit-identical.
+# ceil(pool_ms/32)]) instead of one byte a block, with bit variants of pool_pick and apply_pool (a word OR'd per picked
+# block). The mask is a boolean: the bits and the u8 mask set the same blocks and apply_pool writes the same -inf, so
+# the reply is bit-identical.
 #
 # From llama.cpp PR #33495 (merged 445d5f0): its F32 [n_comp, ubatch] candidate mask does not exist in this engine (the
 # scores are bounded to 64 MiB by key_elems and the mask is applied in place), so the remaining analogue is this u8
-# mask. Not yet built on the pair; host tests only (379/380 dsv41, the one failure the unmodified baseline's), the CUDA
-# kernels need a build and a zrec_torchlab.py bits case. The u8 kernels stay for the decode path and the reference tests.
+# mask. The u8 kernels stay for the decode path and the reference tests.
+#
+# Measured on the 2x Spark pair (65 patches, POOL=2236416, window 1,048,576, chunk_rows=4096, spill 64): the mask is
+# 512 MiB -> 64 MiB, because it is sized from the window (request_cap -> 131,072 blocks of 8), not from POOL; the pass's
+# scratch is 4,702 -> 4,253 MiB and the shared regions 1,913 -> 1,800 MiB, so the arena drops 3,053 -> 2,940 MiB
+# (region 1 is shared with the keys and Engram's scratch, so only the mask's part above them shows). tools/exact.py
+# 44/44 identical; cold prefill -0.5/-0.2/-0.5/-0.3 % at 8K/32K/64K/128K; the bits kernels match the u8 pair and a
+# CPU reference on 10 shapes (40/40 checks, 0 differences).
 diff --git a/zig/kernels/cuda/dsv41_ops.cu b/zig/kernels/cuda/dsv41_ops.cu
 index be76fe9f9..0a73d7a87 100644
 --- a/zig/kernels/cuda/dsv41_ops.cu

@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-04 — `0075` (`117932e`), the served build
+
+> This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.
+
+- `zig/patches/0075-candidate-mask-bits.patch` (always on when the pool mask is built): the candidate pool's per-row
+  block mask is one bit a block (`u32 [cap, ceil(pool_ms/32)]`) instead of one byte a block, with bit variants of
+  `pool_pick`/`apply_pool` (a word OR'd per picked block, the same -inf test and write, so the mask picks the same
+  blocks); the u8 kernels stay for the decode path and the reference tests. This engine has no F32 `[n_comp, ubatch]`
+  candidate mask (the indexer's scores are bounded by `key_elems` and the pool is applied in place), so the pool mask is
+  the remaining analogue of llama.cpp PR #33495. On this pair (`POOL=2236416`, window 1,048,576, `chunk_rows=4096`,
+  image `5f093eacf193`, 65 patches, spill 64, NCCL bundle, `PARALLEL=4`) the mask is 512 MiB -> 64 MiB, the pass's
+  scratch 4,702 -> 4,253 MiB (shared regions 1,913 -> 1,800 MiB) and the arena 3,053 -> 2,940 MiB: the mask is sized
+  from the window, not `POOL`, and region 1 is shared with the keys and Engram's scratch, so the arena moves by 113 MiB
+  rather than by the mask's 448 MiB. `tools/exact.py` 44/44 identical, `toolcheck` and both smoke replies pass, cold
+  prefill at 8K/32K/64K/128K 2,247/2,413/2,436/2,262 -> 2,235/2,409/2,424/2,256 tok/s (-0.5/-0.2/-0.5/-0.3 %, neutral
+  on a fixed salt), and the new kernels match the u8 pair and a CPU reference on 10 shapes (40/40 checks, 0
+  differences).
+
 ## 2026-12-02 — `develop` `c3af0ab`, the served build
 
 > This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.
