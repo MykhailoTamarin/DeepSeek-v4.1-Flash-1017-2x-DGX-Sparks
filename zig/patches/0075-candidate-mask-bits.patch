@@ -1,0 +1,164 @@
+# 0075-candidate-mask-bits: the candidate pool's per-row block mask is stored one bit a block (u32 [cap,
+# ceil(pool_ms/32)]) instead of one byte a block, with bit variants of pool_pick and apply_pool. At POOL=2236416 and
+# chunk_rows=4096 the mask drops from 1.07 GiB to 136.5 MiB; shared region 1 (pool + keys 128 MiB) drops from ~1.07 GiB
+# to ~136.5 MiB, ~956 MiB less prompt scratch. The mask is a boolean: the bits and the u8 mask set the same blocks and
+# apply_pool writes the same -inf, so the reply is bit-identical.
+#
+# From llama.cpp PR #33495 (merged 445d5f0): its F32 [n_comp, ubatch] candidate mask does not exist in this engine (the
+# scores are bounded to 64 MiB by key_elems and the mask is applied in place), so the remaining analogue is this u8
+# mask. Not yet built on the pair; host tests only (379/380 dsv41, the one failure the unmodified baseline's), the CUDA
+# kernels need a build and a zrec_torchlab.py bits case. The u8 kernels stay for the decode path and the reference tests.
+diff --git a/zig/kernels/cuda/dsv41_ops.cu b/zig/kernels/cuda/dsv41_ops.cu
+index be76fe9f9..0a73d7a87 100644
+--- a/zig/kernels/cuda/dsv41_ops.cu
++++ b/zig/kernels/cuda/dsv41_ops.cu
+@@ -488,6 +488,39 @@ extern "C" __global__ void tf_ds_apply_pool_kernel(float* score, long long ss, i
+     }
+ }
+ 
++// The pool from a row's top blocks idx [rows, k] as a bit mask: u32 [rows, ceil(nb / 32)] (row stride ms words), one bit
++// a picked block whose maximum is above -inf; cblk as tf_ds_pool_pick_kernel's. A row a block of threads; the picks of
++// a row may share a word, so their bits are set with atomicOr.
++extern "C" __global__ void tf_ds_pool_pick_bits_kernel(const float* bmax, long long bs, int nb, const long long* idx,
++                                                       int k, unsigned int* mask, long long ms, int* cblk) {
++    const int r = blockIdx.x;
++    const float ninf = -__int_as_float(0x7f800000);
++    if (mask != nullptr) {
++        const int nw = (nb + 31) / 32;
++        for (int w = threadIdx.x; w < nw; w += blockDim.x) mask[(long long)r * ms + w] = 0u;
++        __syncthreads();
++    }
++    for (int j = threadIdx.x; j < k; j += blockDim.x) {
++        const long long c = idx[(long long)r * k + j];
++        const bool ok = bmax[(long long)r * bs + c] > ninf;
++        if (mask != nullptr && ok) atomicOr(&mask[(long long)r * ms + (c >> 5)], 1u << (unsigned)(c & 31));
++        if (cblk != nullptr) cblk[(long long)r * k + j] = ok ? (int)c : -1;
++    }
++}
++
++// model.py apply_candidates against the bit mask: -inf at every position whose block the row's pool leaves out (mask
++// u32 [rows, >= ceil(width / (32 * bsize))], row stride ms words), in place. score [rows, width] fp32 (row stride ss);
++// grid (blocks, rows).
++extern "C" __global__ void tf_ds_apply_pool_bits_kernel(float* score, long long ss, int width, int bsize,
++                                                        const unsigned int* mask, long long ms) {
++    const int r = blockIdx.y;
++    const float ninf = -__int_as_float(0x7f800000);
++    for (int j = blockIdx.x * blockDim.x + threadIdx.x; j < width; j += gridDim.x * blockDim.x) {
++        const int b = j / bsize;
++        if ((mask[(long long)r * ms + (b >> 5)] & (1u << (unsigned)(b & 31))) == 0) score[(long long)r * ss + j] = ninf;
++    }
++}
++
+ // Rows of n16 16-byte words: dst row r = src row r (row strides in words). torch_ops' tf_strided_copy takes a block a
+ // row and a byte a thread; this one a word a thread over grid (ceil(n16 / blockDim), rows). Every pointer, stride and
+ // row length a multiple of 16 bytes (ops.copyRows checks).
+diff --git a/zig/src/families/dsv41/ops.zig b/zig/src/families/dsv41/ops.zig
+index 6fbef1610..e9ef0e735 100644
+--- a/zig/src/families/dsv41/ops.zig
++++ b/zig/src/families/dsv41/ops.zig
+@@ -51,6 +51,8 @@ pub const Ops = struct {
+     block_max: cuda.Function,
+     pool_pick: cuda.Function,
+     apply_pool: cuda.Function,
++    pool_pick_bits: cuda.Function,
++    apply_pool_bits: cuda.Function,
+     to_bf16: cuda.Function,
+     strided: cuda.Function,
+     gather: cuda.Function,
+@@ -87,6 +89,8 @@ pub const Ops = struct {
+             .block_max = try fm.function("tf_ds_block_max_kernel"),
+             .pool_pick = try fm.function("tf_ds_pool_pick_kernel"),
+             .apply_pool = try fm.function("tf_ds_apply_pool_kernel"),
++            .pool_pick_bits = try fm.function("tf_ds_pool_pick_bits_kernel"),
++            .apply_pool_bits = try fm.function("tf_ds_apply_pool_bits_kernel"),
+             .to_bf16 = try pw.function("tf_f32_to_bf16_kernel"),
+             .strided = try mv.function("tf_strided_copy_kernel"),
+             .gather = try mv.function("tf_gather_rows_kernel"),
+@@ -288,6 +292,37 @@ pub const Ops = struct {
+         try cuda.launch.launch(o.apply_pool, .{ .grid = .{ .x = blocks(width, 256), .y = @intCast(rows) }, .block = .{ .x = 256 } }, s, &a);
+     }
+ 
++    /// The pool from each row's top blocks idx [rows, k] int64 of the block maxima bmax [rows, nb] (row stride bs),
++    /// as a bit mask: u32 [rows, ceil(nb / 32)] (row stride ms words), one bit a picked block above -inf. The cblk
++    /// list is the same as poolPick's; 0 leaves it out.
++    pub fn poolPickBits(o: *const Ops, s: cuda.Stream, bmax: u64, bs: usize, nb: usize, idx: u64, k: usize, mask: u64, ms: usize, cblk: u64, rows: usize) !void {
++        if (rows == 0) return;
++        var a: cuda.Args = .{};
++        a.add(bmax);
++        a.add(@as(c_longlong, @intCast(bs)));
++        a.add(@as(c_int, @intCast(nb)));
++        a.add(idx);
++        a.add(@as(c_int, @intCast(k)));
++        a.add(mask);
++        a.add(@as(c_longlong, @intCast(ms)));
++        a.add(cblk);
++        try cuda.launch.launch(o.pool_pick_bits, .{ .grid = .{ .x = @intCast(rows) }, .block = .{ .x = 1024 } }, s, &a);
++    }
++
++    /// apply_candidates in place against the bit mask poolPickBits wrote: -inf at every column of score [rows, width]
++    /// (row stride ss) whose block of bsize has no bit in the row's u32 mask (row stride ms words).
++    pub fn applyPoolBits(o: *const Ops, s: cuda.Stream, score: u64, ss: usize, width: usize, bsize: usize, mask: u64, ms: usize, rows: usize) !void {
++        if (rows == 0) return;
++        var a: cuda.Args = .{};
++        a.add(score);
++        a.add(@as(c_longlong, @intCast(ss)));
++        a.add(@as(c_int, @intCast(width)));
++        a.add(@as(c_int, @intCast(bsize)));
++        a.add(mask);
++        a.add(@as(c_longlong, @intCast(ms)));
++        try cuda.launch.launch(o.apply_pool_bits, .{ .grid = .{ .x = blocks(width, 256), .y = @intCast(rows) }, .block = .{ .x = 256 } }, s, &a);
++    }
++
+     /// `.to(torch.bfloat16)` of `count` fp32 values (round to nearest even).
+     pub fn toBf16(o: *const Ops, s: cuda.Stream, in: u64, out: u64, count: usize) !void {
+         if (count == 0) return;
+diff --git a/zig/src/families/dsv41/prompt.zig b/zig/src/families/dsv41/prompt.zig
+index 9455b11a4..87cf156d6 100644
+--- a/zig/src/families/dsv41/prompt.zig
++++ b/zig/src/families/dsv41/prompt.zig
+@@ -275,11 +275,12 @@ pub const Chunk = struct {
+     cidx: u64 = 0, // int64 [cap, index_topk]: the selected latents
+     max_comp: usize = 0,
+     // the candidate pool past candidate_blocks blocks (model.py _candidates, apply_candidates): the chunk's block mask
+-    // (u8 [cap, pool_ms]), a row block's block maxima (fp32) and their top blocks (int64 [rows, candidate_blocks]), a
+-    // row's every_vis (no mask); the layers before the candidate source's pruned selection (tpos, cand: up to
+-    // pruned_rows rows)
++    // (u32 [cap, ceil(pool_ms / 32)] bits, one bit a block), a row block's block maxima (fp32) and their top blocks
++    // (int64 [rows, candidate_blocks]), a row's every_vis (no mask); the layers before the candidate source's pruned
++    // selection (tpos, cand: up to pruned_rows rows)
+     pool: u64 = 0,
+     pool_ms: usize = 0,
++    pool_words: usize = 0, // u32 words a row: ceil(pool_ms / 32)
+     bmax: u64 = 0,
+     pidx: u64 = 0,
+     every: u64 = 0,
+@@ -455,8 +456,10 @@ pub const Chunk = struct {
+             // the pool: only past candidate_blocks blocks, so a row block holds at most key_elems / 2048 rows there
+             const cb = c.candidate_block;
+             ch.pool_ms = (ch.max_comp + cb - 1) / cb;
++            ch.pool_words = 0;
+             if (ch.pool_ms > c.candidate_blocks) {
+-                try rg.take(a, 1, &ch.pool, cap * ch.pool_ms);
++                ch.pool_words = (ch.pool_ms + 31) / 32;
++                try rg.take(a, 1, &ch.pool, cap * ch.pool_words * 4);
+                 ch.bmax = try a.take(@max(16 * ch.pool_ms, key_elems / cb + cap) * 4);
+                 try rg.take(a, 2, &ch.pidx, cap * c.candidate_blocks * 8);
+             }
+@@ -1413,14 +1416,14 @@ fn indexer(e: *const Engine, ch: *Chunk, cs: *const Caches, sh: *Shared, li: usi
+             try tri_index.topkSelectPruned(e.t, ch.keys, n_comp_end, ch.tmax, kk, vr, out, ch.pbufs, torch_topk, m, n_comp_end);
+         } else {
+             try tri_index.indexScore(e.t, q, k, wb, vr, n_comp_end, ch.score, null, false, null, false, m, ih, id);
+-            const mrows = ch.pool + r0 * ch.pool_ms;
++            const mrows = ch.pool + r0 * ch.pool_words * 4;
+             if (pooled and li == c.candidate_source) {
+                 try e.ops.blockMax(e.s, ch.score, n_comp_end, n_comp_end, cb, vr, ch.bmax, nbk, m);
+                 try e.ops.topkIndices(e.s, ch.bmax, nbk, m, nbk, pk, ch.every, ch.pidx);
+-                try e.ops.poolPick(e.s, ch.bmax, nbk, nbk, ch.pidx, pk, mrows, ch.pool_ms, 0, m);
++                try e.ops.poolPickBits(e.s, ch.bmax, nbk, nbk, ch.pidx, pk, mrows, ch.pool_words, 0, m);
+             } else if (pooled and c.candidate_source < li) {
+                 if (!sh.pool) return error.NoCandidatePool;
+-                try e.ops.applyPool(e.s, ch.score, n_comp_end, n_comp_end, cb, mrows, ch.pool_ms, m);
++                try e.ops.applyPoolBits(e.s, ch.score, n_comp_end, n_comp_end, cb, mrows, ch.pool_words, m);
+             }
+             try e.ops.topkIndices(e.s, ch.score, n_comp_end, m, n_comp_end, kk, vr, out);
+         }
