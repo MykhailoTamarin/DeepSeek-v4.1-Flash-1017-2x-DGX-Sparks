@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-04 — branch `perf/cancel-point-ladder` (unmeasured)
+
+- `zig/patches/0076-cancel-point-ladder.patch` (always on): a prompt pass cancelled by its client keeps one prompt-cache
+  state at the pass's current cache length when it stands on the 2,048-row resume grid, instead of stopping at 0074's
+  last 64K rung. The state goes through the existing `snapSave` path; a clean pass is unchanged. Test: a 251,121-token
+  prompt aborted at 90 s, then retry, comparing cached tokens and TTFT against `develop`; `tools/exact.py` 44/44.
 ## 2026-12-04 — `0075` (`117932e`), the served build
 
 > This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.

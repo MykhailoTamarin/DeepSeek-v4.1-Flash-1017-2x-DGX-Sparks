@@ -1,0 +1,31 @@
+# 0076-cancel-point-ladder: a client that aborts a cold prompt resumes from the pass's last
+# completed chunk end, not the last planned 64K rung.
+#
+# The fill loop's cancel check runs before the next chunk; the last completed chunk end is f.start.
+# When it stands on the 2,048-row resume grid, can restore (<= replay), and was not already a
+# planned mark, the host's keep hook saves it. 0074's ladder saves every 64K; a 90 s abort of a
+# 251K prompt can leave 10-40K tokens between the last rung and the actual stop. Clean passes are
+# unchanged; one snapshot per cancellation.
+#
+# Test: 251K-token prompt aborted at 90 s, retry cached tokens and TTFT vs develop; exact 44/44.
+diff --git a/zig/src/families/dsv41/lanes.zig b/zig/src/families/dsv41/lanes.zig
+index e8ee6a314..c35f9f0bf 100644
+--- a/zig/src/families/dsv41/lanes.zig
++++ b/zig/src/families/dsv41/lanes.zig
+@@ -898,7 +900,15 @@ pub const Lanes = struct {
+         while (f.start < f.len and (ran < chunks or !s.shares())) : (ran += 1) {
+             const start = f.start;
+             const len = f.len;
+-            if (start > 0 and s.isCancelled()) return error.Cancelled;
++            if (start > 0 and s.isCancelled()) {
++                // The client stopped after this pass's last completed chunk: keep that chunk end when it stands on
++                // the resume grid and can restore, instead of leaving the retry at the last planned 64K rung (0074).
++                // A mark the pass already kept there is not copied twice.
++                if (f.start > 0 and f.start < f.len and f.start <= f.replay) if (s.reuse.hook) |k| {
++                    if (f.start != f.last_end and !markEnds(s.reuse.marks, f.start)) k.at(k.ptr, s, @intCast(f.start));
++                };
++                return error.Cancelled;
++            }
+             const n = cutAtKeep(s.reuse.marks, f.last_end, f.replay, len, start, @min(self.passCap(start), len - start));
+             m.next_rows = self.passCap(start + n);
+             // TF_DS_KV_SHARD pins the twins for the whole chunk: it runs whole
