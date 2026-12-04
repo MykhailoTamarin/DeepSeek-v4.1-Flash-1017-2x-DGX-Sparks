@@ -83,10 +83,13 @@ python3 -I tools/bench.py --model deepseek-v4.1-flash --suite prefill \
   --prefill-sizes 64,100,128 --reps 10 --salt "$SALT" \
   --out runs/perf/moe-partial-bf16/ttft-<off|on>.json
 
-# exact: record both; compare and report differences (do not expect identity)
-PORT=8888 MODEL=deepseek-v4.1-flash python3 tools/exact.py record \
-  --out runs/perf/moe-partial-bf16/exact-<off|on>.json --label <off|on>
-python3 tools/exact.py compare runs/perf/moe-partial-bf16/exact-off.json \
+# exact: record OFF, then ON with --like OFF (same salt/shapes); compare and report differences
+PORT=8888 MODEL=deepseek-v4.1-flash python3 -I tools/exact.py record \
+  --out runs/perf/moe-partial-bf16/exact-off.json --label off
+PORT=8888 MODEL=deepseek-v4.1-flash python3 -I tools/exact.py record \
+  --out runs/perf/moe-partial-bf16/exact-on.json --label on \
+  --like runs/perf/moe-partial-bf16/exact-off.json
+python3 -I tools/exact.py compare runs/perf/moe-partial-bf16/exact-off.json \
   runs/perf/moe-partial-bf16/exact-on.json | tee runs/perf/moe-partial-bf16/exact-compare.txt
 
 # quality gates (API_KEY=0, no proxy needed)
