@@ -1,0 +1,144 @@
+# 0078-depth-overhead-ms: TF_DS_DEPTH_OVERHEAD_MS=<0..100> adds a fixed host/transition overhead
+# to every modelled round in the draft-depth rule.
+#
+# The depth rule prices a round as its forward table ms plus head steps; host work, the round's
+# transition and the sampler are not in that model, so it can verify deeper than a wall-clock
+# objective would. This is the idea of jayleaton's 0056 / Bertholomus's dsv41 allocator, as a
+# knob here. Unset or 0 is bit-identical (the term is 0.0).
+#
+# Test: 1/2/4 streams, 256-token replies, fresh boot and warm; grid 0/2/4/6/8 ms; measure decode
+# tok/s and draft acceptance; exact 44/44. Decode-only.
+diff --git a/zig/src/core/lanes/config.zig b/zig/src/core/lanes/config.zig
+index c948c9aed..56c293d17 100644
+--- a/zig/src/core/lanes/config.zig
++++ b/zig/src/core/lanes/config.zig
+@@ -13,6 +13,7 @@ pub const default_prior = [_]f64{ 0.85, 0.75, 0.7, 0.65, 0.6, 0.55, 0.5, 0.5, 0.
+ /// What a backend reports about its loaded model: the attributes the Python engine reads at setup.
+ pub const Model = struct {
+     solo_head_overhead_ms: ?f64 = null, // fixed overhead for a lone head window; null keeps the live estimate
++    round_overhead_ms: f64 = 0.0, // fixed host/transition overhead added to every modelled round (0: off)
+     draft_cal: f64 = 0.0, // the weight of a round in each stream's realised-over-predicted draft survival (0: off)
+     cal_log: u32 = 0, // print every n-th calibrated verify of a stream to stderr (0: off)
+     copy_proposals: bool = true, // suffix-lookup copy windows; false opts a backend out
+@@ -40,6 +41,7 @@ pub const Model = struct {
+ 
+ pub const Config = struct {
+     solo_head_overhead_ms: ?f64 = null, // fixed overhead for a lone head window; null keeps the live estimate
++    round_overhead_ms: f64 = 0.0, // Model.round_overhead_ms
+     draft_cal: f64 = 0.0, // Model.draft_cal
+     cal_log: u32 = 0, // Model.cal_log
+     copy_proposals: bool = true, // suffix-lookup copy windows; false opts a backend out
+@@ -79,6 +81,8 @@ pub const Config = struct {
+         if (m.solo_head_overhead_ms) |cost| {
+             if (!std.math.isFinite(cost) or cost < 0.0) return error.BadSoloHeadOverhead;
+         }
++        if (!std.math.isFinite(m.round_overhead_ms) or m.round_overhead_ms < 0.0 or m.round_overhead_ms > 100.0)
++            return error.BadRoundOverhead;
+         const width: u32 = @max(1, @min(@max(m.exact_width, 1), max_rows));
+         const max_copy = width - 1;
+         const first_rows: i64 = if (m.first_copy_rows != 0) m.first_copy_rows else width;
+@@ -129,6 +133,7 @@ pub const Config = struct {
+             .lane_costs = try alloc.extendCosts(gpa, m.lane_costs, 64),
+             .mtp_step_ms = m.mtp_step_ms,
+             .solo_head_overhead_ms = m.solo_head_overhead_ms,
++            .round_overhead_ms = m.round_overhead_ms,
+             .draft_cal = m.draft_cal,
+             .cal_log = m.cal_log,
+             .copy_proposals = m.copy_proposals,
+@@ -167,6 +172,18 @@ test "solo allowance rejects invalid costs before allocating" {
+         try std.testing.expectError(error.BadSoloHeadOverhead, Config.init(std.testing.allocator, .{ .solo_head_overhead_ms = cost }, 8, 7));
+     }
+ }
++test "round overhead is opt-in, bounded and preserved by setup" {
++    const a = std.testing.allocator;
++    var original = try Config.init(a, .{}, 8, 7);
++    defer original.deinit(a);
++    try std.testing.expectEqual(@as(f64, 0.0), original.round_overhead_ms);
++    var selected = try Config.init(a, .{ .round_overhead_ms = 3.5 }, 8, 7);
++    defer selected.deinit(a);
++    try std.testing.expectEqual(@as(f64, 3.5), selected.round_overhead_ms);
++    for ([_]f64{ -1.0, 100.5, std.math.inf(f64), std.math.nan(f64) }) |cost| {
++        try std.testing.expectError(error.BadRoundOverhead, Config.init(std.testing.allocator, .{ .round_overhead_ms = cost }, 8, 7));
++    }
++}
+ test "copy windows stay on unless a backend opts out" {
+     const a = std.testing.allocator;
+     var original = try Config.init(a, .{}, 8, 7);
+diff --git a/zig/src/core/lanes/depth.zig b/zig/src/core/lanes/depth.zig
+index e3653cfeb..f20343ccc 100644
+--- a/zig/src/core/lanes/depth.zig
++++ b/zig/src/core/lanes/depth.zig
+@@ -53,6 +53,7 @@ pub const Rule = struct {
+     family_costs: *const Table,
+     shared_costs: *const Table,
+     mtp_step_ms: f64,
++    round_overhead_ms: f64 = 0.0,
+     plain_guard: bool,
+     node_probabilities: bool,
+     batch_rows: u32,
+@@ -108,7 +109,7 @@ pub const Rule = struct {
+         const table = try r.costs(who);
+         if (table.get(drafts)) |v| return v;
+         const forward = r.family_costs.get(drafts + 1) orelse return null;
+-        var modeled = forward + r.mtp_step_ms * @as(f64, @floatFromInt(drafts));
++        var modeled = forward + r.mtp_step_ms * @as(f64, @floatFromInt(drafts)) + r.round_overhead_ms;
+         if (r.plain_guard) {
+             // untimed: its model plus the least time a row of a timed round took beyond its model
+             var least: ?f64 = null;
+diff --git a/zig/src/core/lanes/engine.zig b/zig/src/core/lanes/engine.zig
+index 97e6e9769..395f9f393 100644
+--- a/zig/src/core/lanes/engine.zig
++++ b/zig/src/core/lanes/engine.zig
+@@ -60,6 +60,7 @@ pub const Engine = struct {
+                 .family_costs = &cfg.family_costs,
+                 .shared_costs = &cfg.shared_costs,
+                 .mtp_step_ms = cfg.mtp_step_ms,
++                .round_overhead_ms = cfg.round_overhead_ms,
+                 .plain_guard = cfg.plain_guard,
+                 .node_probabilities = cfg.node_probabilities,
+                 .batch_rows = cfg.batch_rows,
+diff --git a/zig/src/families/dsv41/lanes.zig b/zig/src/families/dsv41/lanes.zig
+index e8ee6a314..2398570b9 100644
+--- a/zig/src/families/dsv41/lanes.zig
++++ b/zig/src/families/dsv41/lanes.zig
+@@ -529,6 +529,7 @@ pub const Lanes = struct {
+     prof: ?Profile = null,
+     fix_k: ?usize = null, // a measurement (tf-dsv41-lanes --fix-k): K drafts a stream, chances 1 to K and 0 past it
+     solo_overhead: bool = false, // TF_DS_SOLO_OVERHEAD=1: a lone drafted stream's head windows cost the fixed draft allowance
++    round_overhead_ms: f64 = 0.0, // TF_DS_DEPTH_OVERHEAD_MS: fixed round overhead in the depth rule's modelled ms (0: off)
+     draft_cal: f64 = 0.0, // TF_DS_T25_DRAFT_CAL: the weight of a round in each stream's draft-survival calibration (0: off)
+     cal_log: u32 = 0, // TF_DS_T25_CAL_LOG: every n-th calibrated verify of a stream prints to stderr (0: off)
+     no_copies: bool = false, // TF_DS_NO_COPIES=1: a drafted stream proposes no suffix-lookup copy windows
+@@ -605,6 +606,7 @@ pub const Lanes = struct {
+             .window_costs = self.wc[0..],
+             .mtp_step_ms = draft.draft_ms,
+             .solo_head_overhead_ms = if (drafting and self.solo_overhead) draft.draft_ms else null, // opt-in: the Python engine's fixed draft allowance
++            .round_overhead_ms = self.round_overhead_ms,
+             .draft_cal = self.draft_cal,
+             .cal_log = self.cal_log,
+             .copy_proposals = !(drafting and self.no_copies), // opt-in: the draft head proposes; the Python engine makes no copies either
+diff --git a/zig/src/families/dsv41/native.zig b/zig/src/families/dsv41/native.zig
+index 8ffe6188d..9a14059f6 100644
+--- a/zig/src/families/dsv41/native.zig
++++ b/zig/src/families/dsv41/native.zig
+@@ -46,6 +46,8 @@
+ //!                                               runs the slices rank 0's frames name)
+ //!   TF_DS_FIX_K=K                               a measurement: every drafted stream verifies K drafts a round
+ //!   TF_DS_SOLO_OVERHEAD=1                       a lone drafted stream's head windows cost the fixed draft allowance
++//!   TF_DS_DEPTH_OVERHEAD_MS=<ms>                fixed host/transition overhead added to every modelled round of the
++//!                                               depth rule (0 .. 100; unset or 0: off)
+ //!   TF_DS_T25_DRAFT_CAL                         a weight in (0, 1]: each stream's draft survival is scaled by its realised over
+ //!                                               predicted drafts (unset or 0: off; core/lanes/windows.zig)
+ //!   TF_DS_T25_CAL_LOG                           print every n-th calibrated verify of a stream to stderr (unset or 0: off)
+@@ -283,6 +286,11 @@ pub fn open(gpa: std.mem.Allocator, io: std.Io, ctx: *const cuda.Context, dir: [
+     errdefer st.lanes.stopKv();
+     if (getenv("TF_DS_FIX_K")) |t| st.lanes.fix_k = std.fmt.parseInt(usize, t, 10) catch return error.BadFixK;
+     st.lanes.solo_overhead = if (getenv("TF_DS_SOLO_OVERHEAD")) |v| !std.mem.eql(u8, v, "0") else false;
++    if (getenv("TF_DS_DEPTH_OVERHEAD_MS")) |v| {
++        const ms = std.fmt.parseFloat(f64, std.mem.trim(u8, v, " ")) catch return error.BadDepthOverhead;
++        if (!std.math.isFinite(ms) or ms < 0.0 or ms > 100.0) return error.BadDepthOverhead;
++        st.lanes.round_overhead_ms = ms;
++    }
+     st.lanes.draft_cal = if (getenv("TF_DS_T25_DRAFT_CAL")) |v| lanes_mod.parseCalWeight(v) catch return error.BadDraftCal else 0.0;
+     st.lanes.cal_log = if (getenv("TF_DS_T25_CAL_LOG")) |v| std.fmt.parseInt(u32, std.mem.trim(u8, v, " "), 10) catch return error.BadCalLog else 0;
+     st.lanes.no_copies = if (getenv("TF_DS_NO_COPIES")) |v| !std.mem.eql(u8, v, "0") else false;

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-04 — branch `perf/decode-depth-overhead` (unmeasured)
+
+- `zig/patches/0078-depth-overhead-ms.patch` (`TF_DS_DEPTH_OVERHEAD_MS`, 0..100, off by default): the draft-depth rule's
+  modelled round time gains a fixed host/transition overhead, so it does not verify deeper than a wall-clock objective
+  would. Unset or 0 leaves every depth choice bit-identical. Test: 1/2/4 streams, 256-token replies, fresh boot and warm,
+  grid 0/2/4/6/8 ms; decode tok/s, draft acceptance, `tools/exact.py` 44/44. Decode-only.
 ## 2026-12-04 — `0075` (`117932e`), the served build
 
 > This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.
