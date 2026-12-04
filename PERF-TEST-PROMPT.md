@@ -25,8 +25,8 @@ question. Record every image tag and boot line.
    `TF_DS_NO_COPIES=1`, both), D1/D2/D3 (`TF_FILL_CHUNKS=2`, `TF_FILL_ROUNDS=2/4`, `TF_FILL_CUT_IN=4096`), C
    (`TF_DS_PROMPT_GEMM_ROWS=64/32`), F1/F2/F4 (`NCCL_CUMEM_ENABLE=0 NCCL_CUMEM_HOST_ENABLE=0`,
    `NCCL_MIN_NCHANNELS=8`, `NCCL_IB_MERGE_NICS=0`), E (`TF_DS_IDX_SPLIT=1` at 64K, `=0` at 128K),
-   plus `TF_DS_L2_PREFETCH=1` and `TF_DS_HC_SIDE=1`. Restart per row; record the table; restore
-   `.env`/`local.sh`. Caveat: `TF_DS_NO_COPIES=1` is workload-dependent (bertho_tp2 reports
+   plus the prefetch/side off-rows (`SIDE=0`, `PREFETCH=0`, `ENGRAM_AIO=0`; they are on by default).
+   Restart per row; record the table; restore `.env`/`local.sh`. Caveat: `TF_DS_NO_COPIES=1` is workload-dependent (bertho_tp2 reports
    -5.9/-6.0% at 4 streams on repetitive prompts and -3.6% 224K prefill, byte-identical); test
    4-stream repetitive/code prompts and a 224K prefill before adopting.
 3. `perf/cancel-point-ladder` (0076): `PREPARE=1 ./start.sh restart`; 251K/90 s abort 3x; compare
