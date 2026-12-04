@@ -1,6 +1,6 @@
 // Ported reference copy from sfxnz/DeepSeek-V4.1-Flash-1017-EXL3-2.7bpw-vLLM-2x-DGX-Spark,
-// docker/patch/mhc_prefill.cu (MIT). This is the staging source for the TensorFold port; it is not
-// integrated into the engine yet. See docs/perf/mhc-prefill-fusion.md.
+// docker/patch/mhc_prefill.cu (MIT), plus the ported gemm_pk below. The TensorFold port embeds this
+// file as cuda.kernels.mhc_prefill (0079); see docs/perf/mhc-prefill-fusion-stage2c.md.
 // Prefill mHC fused kernels (DSV41_MHC_PREFILL_FUSED=1): bitwise replica of
 // mhc_post_tilelang + mhc_pre_delayed_tilelang's layer_input & coefficient stages.
 //
@@ -735,4 +735,297 @@ mhc_prefill_li_mega(
       nullptr, nullptr, resid_in, nullptr, pre_mix_in, norm_w, fnp, hc_scale, hc_base,
       nullptr, layer_input, post_out, comb_out, pre_out, T, norm_eps, rms_eps,
       hc_pre_eps, sk_eps, post_mult, sk_repeat);
+}
+
+// ---------------------------------------------------------------------------------------------
+// gemm_pk: the split path's prenorm GEMM, ported from mhc_det.cu (the bitwise replica of the
+// stock block-scaled prenorm GEMM's 16-split K chain). decode's kernels are per T <= 32;
+// a prefill chunk is tiled in z (blockIdx.z = a 32-row tile), so one launch covers any T and
+// each CTA keeps the reference arithmetic for its own rows. The output strides stay the chunk's
+// T, so mixes [16, T, 24] and sqr [16, T] keep the reference layout.
+// grid (3 n-tiles, 16 splits, ceil(T / 32)), block 32, smem smemBytes(tile rows, K).
+#define MHC_SPLITS 16
+#define STAGE_KB 2
+#define XS_PAD 8
+#define PK_KB_BYTES 1280
+#define MHC_PF_PREFETCH_STAGES 4
+#define MHC_PF_T32_RING_STAGES 4
+
+DEV u32 mhc_pf_smem_u32(const void* p) {
+  u64 a;
+  asm("cvta.to.shared.u64 %0, %1;" : "=l"(a) : "l"(p));
+  return (u32)a;
+}
+DEV void mhc_pf_mbar_init(u64* bar, u32 count) {
+  asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;" ::"r"(mhc_pf_smem_u32(bar)), "r"(count) : "memory");
+}
+DEV void mhc_pf_mbar_arrive_expect_tx(u64* bar, u32 bytes) {
+  asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;" ::"r"(mhc_pf_smem_u32(bar)), "r"(bytes)
+               : "memory");
+}
+DEV bool mhc_pf_mbar_try_wait(u64* bar, u32 parity) {
+  u32 ok;
+  asm volatile(
+      "{\n .reg .pred p;\n mbarrier.try_wait.parity.shared::cta.b64 p, [%1], %2;\n selp.u32 %0, 1, 0, p;\n}\n"
+      : "=r"(ok)
+      : "r"(mhc_pf_smem_u32(bar)), "r"(parity)
+      : "memory");
+  return ok != 0;
+}
+DEV void mhc_pf_mbar_wait(u64* bar, u32 parity) {
+  while (!mhc_pf_mbar_try_wait(bar, parity)) {
+  }
+}
+DEV void mhc_pf_fence_barrier_init() { asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory"); }
+DEV void mhc_pf_bulk_g2s(void* dst, const void* src, u32 bytes, u64* bar) {
+  asm volatile("cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3];" ::"r"(
+                   mhc_pf_smem_u32(dst)),
+               "l"(src), "r"(bytes), "r"(mhc_pf_smem_u32(bar))
+               : "memory");
+}
+DEV void mhc_pf_cp_async16(void* dst, const void* src) {
+  asm volatile("cp.async.cg.shared.global [%0], [%1], 16;" ::"r"(mhc_pf_smem_u32(dst)), "l"(src) : "memory");
+}
+DEV void mhc_pf_cp_async_commit() { asm volatile("cp.async.commit_group;" ::: "memory"); }
+DEV void mhc_pf_cp_async_wait_all() { asm volatile("cp.async.wait_group 0;" ::: "memory"); }
+DEV void mhc_pf_pdl_wait() { asm volatile("griddepcontrol.wait;" ::: "memory"); }
+DEV void mhc_pf_pdl_trigger() { asm volatile("griddepcontrol.launch_dependents;" ::: "memory"); }
+
+// ROW1: rows g + 8 live. ROW2: rows g + 16 and g + 24 live (a second m16 tile).
+template <bool ROW1, bool ROW2 = false>
+DEV void gemm_pk_body(const u16* __restrict__ x, const unsigned char* __restrict__ fnp, float* __restrict__ mixes,
+                      float* __restrict__ sqr, const int T, const int K) {
+  extern __shared__ __align__(128) unsigned char smem[];
+  const int nt = blockIdx.x, s = blockIdx.y;
+  const int cta = s * 3 + nt;
+  const int lane = threadIdx.x, g = lane >> 2, t = lane & 3;
+  // this CTA's 32-row tile: its own rows (tt) and the chunk's stride (T)
+  const int tt = min(32, T - (int)blockIdx.z * 32);
+  x += (size_t)blockIdx.z * 32 * (size_t)K;
+  const int kbps = K / (64 * MHC_SPLITS);
+  const int kspan = kbps * 64;
+  const int k0 = s * kspan;
+  const int xs = kspan + XS_PAD;
+  const int fn_bytes = kbps * PK_KB_BYTES;
+  unsigned char* fsm = smem;
+  u16* xsm = (u16*)(smem + fn_bytes);
+  const int nstage = (kbps + STAGE_KB - 1) / STAGE_KB;
+  u64* bars = (u64*)(smem + fn_bytes + ((tt * xs * 2 + 15) & ~15));
+  auto issue_fn = [&](int st) {
+    const int kb_lo = st * STAGE_KB, nkb = min(STAGE_KB, kbps - kb_lo);
+    const unsigned char* src = fnp + ((size_t)MHC_SPLITS * 3 * kb_lo + (size_t)cta * nkb) * PK_KB_BYTES;
+    mhc_pf_mbar_arrive_expect_tx(&bars[st], (u32)(nkb * PK_KB_BYTES));
+    mhc_pf_bulk_g2s(fsm + kb_lo * PK_KB_BYTES, src, nkb * PK_KB_BYTES, &bars[st]);
+  };
+  if (lane == 0) {
+    for (int st = 0; st < nstage; ++st) mhc_pf_mbar_init(&bars[st], 1);
+    mhc_pf_fence_barrier_init();
+    for (int st = 0; st < min(MHC_PF_PREFETCH_STAGES, nstage); ++st) issue_fn(st);
+  }
+  mhc_pf_pdl_wait();
+  mhc_pf_pdl_trigger();
+  const int chunks = kspan / 8;
+  for (int r = 0; r < tt; ++r)
+    for (int c = lane; c < chunks; c += 32) mhc_pf_cp_async16(xsm + r * xs + c * 8, x + (size_t)r * K + k0 + c * 8);
+  mhc_pf_cp_async_commit();
+  if (lane == 0)
+    for (int st = MHC_PF_PREFETCH_STAGES; st < nstage; ++st) issue_fn(st);
+  mhc_pf_cp_async_wait_all();
+  __syncwarp();
+
+  float d[4] = {0.f, 0.f, 0.f, 0.f};
+  float d2[4] = {0.f, 0.f, 0.f, 0.f};
+  float acc0 = 0.f, acc1 = 0.f, acc2 = 0.f;
+  const bool r0 = g < tt, r1 = ROW1 && (g + 8 < tt), r2 = ROW2 && (g + 16 < tt);
+  const u16* xr0 = xsm + g * xs;
+  const u16* xr1 = xsm + (g + 8) * xs;
+  const u16* xr2 = xsm + (g + 16) * xs;
+  for (int st = 0; st < nstage; ++st) {
+    mhc_pf_mbar_wait(&bars[st], 0);
+    const int kb_lo = st * STAGE_KB, kb_hi = min(kb_lo + STAGE_KB, kbps);
+#pragma unroll
+    for (int j = 0; j < STAGE_KB; ++j) {
+      const int kb = kb_lo + j;
+      if (kb >= kb_hi) break;
+      const unsigned char* blk = fsm + kb * PK_KB_BYTES;
+      const uint4 h0 = *(const uint4*)(blk + lane * 16);
+      const uint4 h1 = *(const uint4*)(blk + 512 + lane * 16);
+      const uint2 lo = *(const uint2*)(blk + 1024 + lane * 8);
+      const u32 hw[8] = {h0.x, h0.y, h0.z, h0.w, h1.x, h1.y, h1.z, h1.w};
+#pragma unroll
+      for (int ks = 0; ks < 8; ++ks) {
+        const int k = kb * 64 + ks * 8 + t;
+        const float fa0 = r0 ? bf16f(xr0[k]) : 0.f;
+        const float fa2 = r0 ? bf16f(xr0[k + 4]) : 0.f;
+        const float fa1 = r1 ? bf16f(xr1[k]) : 0.f;
+        const float fa3 = r1 ? bf16f(xr1[k + 4]) : 0.f;
+        const u32 w = hw[ks];
+        const u32 nib = (ks < 4 ? lo.x : lo.y) >> (8 * (ks & 3));
+        const u32 b0 = (w << 16) | ((nib & 7u) << 13);
+        const u32 b1 = (w & 0xffff0000u) | (((nib >> 4) & 7u) << 13);
+        mma_tf32(d, __float_as_uint(fa0), __float_as_uint(fa1), __float_as_uint(fa2), __float_as_uint(fa3), b0, b1);
+        if (nt == 0) {
+          acc0 = __fadd_rn(acc0, __fmaf_rn(fa0, fa0, __fmul_rn(fa2, fa2)));
+          if (ROW1) acc1 = __fadd_rn(acc1, __fmaf_rn(fa1, fa1, __fmul_rn(fa3, fa3)));
+        }
+        if (ROW2) {
+          const float fa4 = r2 ? bf16f(xr2[k]) : 0.f;
+          const float fa6 = r2 ? bf16f(xr2[k + 4]) : 0.f;
+          mma_tf32(d2, __float_as_uint(fa4), 0u, __float_as_uint(fa6), 0u, b0, b1);
+          if (nt == 0) acc2 = __fadd_rn(acc2, __fmaf_rn(fa4, fa4, __fmul_rn(fa6, fa6)));
+        }
+      }
+    }
+  }
+  if (r0) *(float2*)&mixes[((size_t)s * T + blockIdx.z * 32 + g) * 24 + nt * 8 + 2 * t] = make_float2(d[0], d[1]);
+  if (r1) *(float2*)&mixes[((size_t)s * T + blockIdx.z * 32 + g + 8) * 24 + nt * 8 + 2 * t] = make_float2(d[2], d[3]);
+  if (r2) *(float2*)&mixes[((size_t)s * T + blockIdx.z * 32 + g + 16) * 24 + nt * 8 + 2 * t] = make_float2(d2[0], d2[1]);
+  if (nt == 0) {
+    acc0 = __fadd_rn(acc0, __shfl_xor_sync(0xffffffffu, acc0, 2));
+    acc0 = __fadd_rn(acc0, __shfl_xor_sync(0xffffffffu, acc0, 1));
+    if (ROW1) {
+      acc1 = __fadd_rn(acc1, __shfl_xor_sync(0xffffffffu, acc1, 2));
+      acc1 = __fadd_rn(acc1, __shfl_xor_sync(0xffffffffu, acc1, 1));
+    }
+    if (ROW2) {
+      acc2 = __fadd_rn(acc2, __shfl_xor_sync(0xffffffffu, acc2, 2));
+      acc2 = __fadd_rn(acc2, __shfl_xor_sync(0xffffffffu, acc2, 1));
+    }
+    if (t == 0) {
+      if (r0) sqr[s * T + blockIdx.z * 32 + g] = acc0;
+      if (r1) sqr[s * T + blockIdx.z * 32 + g + 8] = acc1;
+      if (r2) sqr[s * T + blockIdx.z * 32 + g + 16] = acc2;
+    }
+  }
+}
+
+#define GEMM_PK_KERNEL(NAME, ROW1)                                                                     \
+  extern "C" __global__ void __launch_bounds__(32, 1)                                                  \
+      NAME(const u16* __restrict__ x, const unsigned char* __restrict__ fnp, float* __restrict__ mixes, \
+           float* __restrict__ sqr, int T, int K) {                                                    \
+    gemm_pk_body<ROW1>(x, fnp, mixes, sqr, T, K);                                                      \
+  }
+GEMM_PK_KERNEL(mhc_prefill_gemm_t8, false)
+GEMM_PK_KERNEL(mhc_prefill_gemm_t16, true)
+
+extern "C" __global__ void __launch_bounds__(32, 1)
+    mhc_prefill_gemm_t24(const u16* __restrict__ x, const unsigned char* __restrict__ fnp,
+                         float* __restrict__ mixes, float* __restrict__ sqr, int T, int K) {
+  gemm_pk_body<true, true>(x, fnp, mixes, sqr, T, K);
+}
+
+// T 25..32 (each z-tile up to 32 rows): a 4-stage circular fn ring so the 32-row xsm fits GB10.
+extern "C" __global__ void __launch_bounds__(32, 1)
+    mhc_prefill_gemm_t32(const u16* __restrict__ x, const unsigned char* __restrict__ fnp,
+                         float* __restrict__ mixes, float* __restrict__ sqr, int T, int K) {
+  extern __shared__ __align__(128) unsigned char smem[];
+  const int nt = blockIdx.x, s = blockIdx.y;
+  const int cta = s * 3 + nt;
+  const int lane = threadIdx.x, g = lane >> 2, t = lane & 3;
+  const int tt = min(32, T - (int)blockIdx.z * 32);
+  x += (size_t)blockIdx.z * 32 * (size_t)K;
+  const int kbps = K / (64 * MHC_SPLITS);
+  const int kspan = kbps * 64;
+  const int k0 = s * kspan;
+  const int xs = kspan + XS_PAD;
+  const int nstage = (kbps + STAGE_KB - 1) / STAGE_KB;
+  const int ring = min(MHC_PF_T32_RING_STAGES, nstage);
+  const int stage_bytes = STAGE_KB * PK_KB_BYTES;
+  const int fn_bytes = ring * stage_bytes;
+  unsigned char* fsm = smem;
+  u16* xsm = (u16*)(smem + fn_bytes);
+  u64* bars = (u64*)(smem + fn_bytes + ((tt * xs * 2 + 15) & ~15));
+  auto issue_fn = [&](int st) {
+    const int slot = st % ring;
+    const int kb_lo = st * STAGE_KB, nkb = min(STAGE_KB, kbps - kb_lo);
+    const unsigned char* src = fnp + ((size_t)MHC_SPLITS * 3 * kb_lo + (size_t)cta * nkb) * PK_KB_BYTES;
+    mhc_pf_mbar_arrive_expect_tx(&bars[slot], (u32)(nkb * PK_KB_BYTES));
+    mhc_pf_bulk_g2s(fsm + slot * stage_bytes, src, nkb * PK_KB_BYTES, &bars[slot]);
+  };
+  if (lane == 0) {
+    for (int slot = 0; slot < ring; ++slot) mhc_pf_mbar_init(&bars[slot], 1);
+    mhc_pf_fence_barrier_init();
+    for (int st = 0; st < ring; ++st) issue_fn(st);
+  }
+  mhc_pf_pdl_wait();
+  mhc_pf_pdl_trigger();
+  const int chunks = kspan / 8;
+  for (int r = 0; r < tt; ++r)
+    for (int c = lane; c < chunks; c += 32) mhc_pf_cp_async16(xsm + r * xs + c * 8, x + (size_t)r * K + k0 + c * 8);
+  mhc_pf_cp_async_commit();
+  mhc_pf_cp_async_wait_all();
+  __syncwarp();
+
+  float d[4] = {0.f, 0.f, 0.f, 0.f};
+  float d2[4] = {0.f, 0.f, 0.f, 0.f};
+  float acc0 = 0.f, acc1 = 0.f, acc2 = 0.f, acc3 = 0.f;
+  const bool r0 = g < tt, r1 = (g + 8) < tt, r2 = (g + 16) < tt, r3 = (g + 24) < tt;
+  const u16* xr0 = xsm + g * xs;
+  const u16* xr1 = xsm + (g + 8) * xs;
+  const u16* xr2 = xsm + (g + 16) * xs;
+  const u16* xr3 = xsm + (g + 24) * xs;
+  for (int st = 0; st < nstage; ++st) {
+    const int slot = st % ring;
+    const u32 parity = (u32)((st / ring) & 1);
+    mhc_pf_mbar_wait(&bars[slot], parity);
+    const int kb_lo = st * STAGE_KB, kb_hi = min(kb_lo + STAGE_KB, kbps);
+    const unsigned char* sblk = fsm + slot * stage_bytes;
+#pragma unroll
+    for (int j = 0; j < STAGE_KB; ++j) {
+      const int kb = kb_lo + j;
+      if (kb >= kb_hi) break;
+      const unsigned char* blk = sblk + j * PK_KB_BYTES;
+      const uint4 h0 = *(const uint4*)(blk + lane * 16);
+      const uint4 h1 = *(const uint4*)(blk + 512 + lane * 16);
+      const uint2 lo = *(const uint2*)(blk + 1024 + lane * 8);
+      const u32 hw[8] = {h0.x, h0.y, h0.z, h0.w, h1.x, h1.y, h1.z, h1.w};
+#pragma unroll
+      for (int ks = 0; ks < 8; ++ks) {
+        const int k = kb * 64 + ks * 8 + t;
+        const float fa0 = r0 ? bf16f(xr0[k]) : 0.f;
+        const float fa2 = r0 ? bf16f(xr0[k + 4]) : 0.f;
+        const float fa1 = r1 ? bf16f(xr1[k]) : 0.f;
+        const float fa3 = r1 ? bf16f(xr1[k + 4]) : 0.f;
+        const float fa4 = r2 ? bf16f(xr2[k]) : 0.f;
+        const float fa6 = r2 ? bf16f(xr2[k + 4]) : 0.f;
+        const float fa5 = r3 ? bf16f(xr3[k]) : 0.f;
+        const float fa7 = r3 ? bf16f(xr3[k + 4]) : 0.f;
+        const u32 w = hw[ks];
+        const u32 nib = (ks < 4 ? lo.x : lo.y) >> (8 * (ks & 3));
+        const u32 b0 = (w << 16) | ((nib & 7u) << 13);
+        const u32 b1 = (w & 0xffff0000u) | (((nib >> 4) & 7u) << 13);
+        mma_tf32(d, __float_as_uint(fa0), __float_as_uint(fa1), __float_as_uint(fa2), __float_as_uint(fa3), b0, b1);
+        mma_tf32(d2, __float_as_uint(fa4), __float_as_uint(fa5), __float_as_uint(fa6), __float_as_uint(fa7), b0, b1);
+        if (nt == 0) {
+          acc0 = __fadd_rn(acc0, __fmaf_rn(fa0, fa0, __fmul_rn(fa2, fa2)));
+          acc1 = __fadd_rn(acc1, __fmaf_rn(fa1, fa1, __fmul_rn(fa3, fa3)));
+          acc2 = __fadd_rn(acc2, __fmaf_rn(fa4, fa4, __fmul_rn(fa6, fa6)));
+          acc3 = __fadd_rn(acc3, __fmaf_rn(fa5, fa5, __fmul_rn(fa7, fa7)));
+        }
+      }
+    }
+    __syncwarp();
+    if (lane == 0 && st + ring < nstage) issue_fn(st + ring);
+  }
+  const size_t r0o = (size_t)s * T + blockIdx.z * 32;
+  if (r0) *(float2*)&mixes[(r0o + g) * 24 + nt * 8 + 2 * t] = make_float2(d[0], d[1]);
+  if (r1) *(float2*)&mixes[(r0o + g + 8) * 24 + nt * 8 + 2 * t] = make_float2(d[2], d[3]);
+  if (r2) *(float2*)&mixes[(r0o + g + 16) * 24 + nt * 8 + 2 * t] = make_float2(d2[0], d2[1]);
+  if (r3) *(float2*)&mixes[(r0o + g + 24) * 24 + nt * 8 + 2 * t] = make_float2(d2[2], d2[3]);
+  if (nt == 0) {
+    acc0 = __fadd_rn(acc0, __shfl_xor_sync(0xffffffffu, acc0, 2));
+    acc0 = __fadd_rn(acc0, __shfl_xor_sync(0xffffffffu, acc0, 1));
+    acc1 = __fadd_rn(acc1, __shfl_xor_sync(0xffffffffu, acc1, 2));
+    acc1 = __fadd_rn(acc1, __shfl_xor_sync(0xffffffffu, acc1, 1));
+    acc2 = __fadd_rn(acc2, __shfl_xor_sync(0xffffffffu, acc2, 2));
+    acc2 = __fadd_rn(acc2, __shfl_xor_sync(0xffffffffu, acc2, 1));
+    acc3 = __fadd_rn(acc3, __shfl_xor_sync(0xffffffffu, acc3, 2));
+    acc3 = __fadd_rn(acc3, __shfl_xor_sync(0xffffffffu, acc3, 1));
+    if (t == 0) {
+      if (r0) sqr[r0o + g] = acc0;
+      if (r1) sqr[r0o + g + 8] = acc1;
+      if (r2) sqr[r0o + g + 16] = acc2;
+      if (r3) sqr[r0o + g + 24] = acc3;
+    }
+  }
 }
