@@ -10,7 +10,9 @@ has `SPILL_GIB=64`, `POOL=2236416`, `DISPLAY_KV_MIB=1920`, `PARALLEL=4`,
 bundle in `scripts/local.sh`, `TF_DS_SOLO_OVERHEAD`/`TF_DS_NO_COPIES` unset. Both GPUs at the
 2,200 MHz cap. `MODEL=deepseek-v4.1-flash`, `API_KEY=0`.
 
-Safety: use `setsid nohup ./start.sh restart > /tmp/opencode/restart.log 2>&1 < /dev/null &` for
+Preflight: run a 15 s fp16 4096² burn on both Sparks and confirm 2.2-2.4 GHz / 80+ W (a latched GPU runs
+700-950 MHz and makes every number meaningless); check `/proc/buddyinfo` orders 9-13 if the box has been up
+for days. Safety: use `setsid nohup ./start.sh restart > /tmp/opencode/restart.log 2>&1 < /dev/null &` for
 any start/restart; wait for `/health`; run the `LOCAL.md` §4 checks and the temp-0 smoke. Save
 `sha256sum .env scripts/local.sh` before and after; restore them byte-identically. Do not run
 `prepare.sh` for config-only rows. Do not run `needle.py` unless long-context correctness is in
@@ -20,7 +22,7 @@ question. Record every image tag and boot line.
    128K cold 3 reps (unique nonce, `cached=0`), decode 1/2/4 streams 256 tokens 5 reps, short TTFT
    64/100/128 10 reps, 251K/90 s abort retry, cold 60K + short at 8 s.
 2. Config grid (`perf/config-grid-2026-12-04`, no rebuild): run A1/A2/A3 (`TF_DS_SOLO_OVERHEAD=1`,
-   `TF_DS_NO_COPIES=1`, both), D1/D3 (`TF_FILL_CHUNKS=2`, `TF_FILL_CUT_IN=4096`), C
+   `TF_DS_NO_COPIES=1`, both), D1/D2/D3 (`TF_FILL_CHUNKS=2`, `TF_FILL_ROUNDS=2/4`, `TF_FILL_CUT_IN=4096`), C
    (`TF_DS_PROMPT_GEMM_ROWS=64/32`), F1/F2/F4 (`NCCL_CUMEM_ENABLE=0 NCCL_CUMEM_HOST_ENABLE=0`,
    `NCCL_MIN_NCHANNELS=8`, `NCCL_IB_MERGE_NICS=0`), E (`TF_DS_IDX_SPLIT=1` at 64K, `=0` at 128K),
    plus `TF_DS_L2_PREFETCH=1` and `TF_DS_HC_SIDE=1`. Restart per row; record the table; restore
