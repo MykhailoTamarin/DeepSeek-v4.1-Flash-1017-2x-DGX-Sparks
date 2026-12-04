@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — branch `perf/port-plan-2026-12-04` (docs)
+
+- `docs/PERF-PORT-2026-12-04.md` and `PERF-TEST-PROMPT.md`: the receipts inventory (TensorFold and vLLM kits cloned
+  under `/home/pi/tmp/opencode/repos`), what was ported (0076-0079) and what was reviewed and left out, the branch
+  matrix, the test protocol, and the prompt for the DGX Spark test agent. No engine change.
 ## 2026-12-04 — `0075` (`117932e`), the served build
 
 > This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.
