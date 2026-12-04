@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — branch `perf/rdma-poll-every` (unmeasured)
+
+- `zig/patches/0080-rdma-poll-every.patch` (`TF_DS_RDMA_POLL_EVERY`, 1..1024, off by default): while the RDMA ring is idle
+  (no doorbell and no write still owing completions), the proxy polls the CQ once every N passes instead of every pass;
+  a busy ring still polls every pass. From jayleaton's `0092` idle RoCE CQ skip, measured on TP2 at +1.24 % code decode
+  and +1.94 % 4-stream code wall, token-identical. Test: decode 1/4 streams at 8K/125K, `TF_DS_RDMA_POLL_EVERY=8/64` vs 1,
+  30-minute soak, `tools/exact.py` 44/44.
 ## 2026-12-04 — `0075` (`117932e`), the served build
 
 > This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.

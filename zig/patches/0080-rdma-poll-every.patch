@@ -1,0 +1,175 @@
+# 0080-rdma-poll-every: TF_DS_RDMA_POLL_EVERY=N polls the RDMA ring's CQ once every N proxy passes while
+# the ring is idle, instead of every pass.
+#
+# Ported idea from jayleaton's 0092 (skip idle RoCE CQ polling), measured there on TP2: +1.24% decode.code
+# (92.17->93.31), +1.94% multi.code.4.wall (147.07->149.92), token-identical. Our proxy polls every pass;
+# 0010 only naps after 2 s quiet. The idle gate requires no doorbell and no write still owing completions,
+# so a busy ring polls every pass. Default 1 (off, bit-identical). TF_DS_* is forwarded to both ranks by
+# start.sh, like TF_DS_RDMA_CPUS.
+#
+# Test: decode 1/4 streams at 8K/125K code/prose, TF_DS_RDMA_POLL_EVERY=8/64 vs 1, 30-min soak, exact 44/44.
+diff --git a/zig/src/families/dsv41/rdma.zig b/zig/src/families/dsv41/rdma.zig
+index 9085c65d6..98c72358d 100644
+--- a/zig/src/families/dsv41/rdma.zig
++++ b/zig/src/families/dsv41/rdma.zig
+@@ -28,10 +28,11 @@ const host_register_devicemap = 0x02;
+ const pr_set_timerslack: c_int = 29;
+ const default_idle_ns: u64 = 2 * std.time.ns_per_s;
+ const default_nap_ns: u64 = 100 * std.time.ns_per_us;
++const default_poll_every: u32 = 1;
+ 
+ extern "c" fn prctl(option: c_int, arg2: c_ulong, arg3: c_ulong, arg4: c_ulong, arg5: c_ulong) c_int;
+ 
+-pub const Error = error{ VerbsFailed, PostFailed, BadMtu, BadInfo, TooLarge, RingFailed, NoHostRegister, RingOrder, BadRdmaIdle, BadRdmaNap } || cuda.Error || fabric.verbs.Error || std.posix.MMapError || std.Thread.SpawnError;
++pub const Error = error{ VerbsFailed, PostFailed, BadMtu, BadInfo, TooLarge, RingFailed, NoHostRegister, RingOrder, BadRdmaIdle, BadRdmaNap, BadRdmaPoll } || cuda.Error || fabric.verbs.Error || std.posix.MMapError || std.Thread.SpawnError;
+ 
+ /// TF_RDMA_IDLE_S: seconds with nothing posted or reaped before the proxy naps (0: never nap; default 2).
+ fn parseIdleNs(text: []const u8) Error!u64 {
+@@ -61,6 +62,26 @@ fn envNapNs() Error!u64 {
+     return if (text.len == 0) default_nap_ns else parseNapNs(text);
+ }
+ 
++/// TF_DS_RDMA_POLL_EVERY: while the ring is idle, poll the CQ once every N proxy passes (1: every pass; default 1).
++/// A bounded interval keeps a peer's unexpected completion visible within N spins while cutting idle CQ traffic.
++fn parsePollEvery(text: []const u8) Error!u32 {
++    const n = std.fmt.parseInt(u32, text, 10) catch return error.BadRdmaPoll;
++    if (n < 1 or n > 1024) return error.BadRdmaPoll;
++    return n;
++}
++
++fn envPollEvery() Error!u32 {
++    const raw = std.c.getenv("TF_DS_RDMA_POLL_EVERY") orelse return default_poll_every;
++    const text = std.mem.span(raw);
++    return if (text.len == 0) default_poll_every else parsePollEvery(text);
++}
++
++/// A posted write whose completions are still owed: the proxy must keep polling for its slot to be reusable.
++fn sendsPending(s: *const seqs.Sends) bool {
++    for (s.seq, s.done) |q, done| if (q != 0 and done < s.need) return true;
++    return false;
++}
++
+ fn monotonicNs() u64 {
+     var ts: std.c.timespec = undefined;
+     _ = std.c.clock_gettime(.MONOTONIC, &ts);
+@@ -244,6 +265,8 @@ pub const Ring = struct {
+     /// The proxy's idle back-off: quiet for `idle_ns` (0: never nap), then sleep `nap_ns` between looks.
+     idle_ns: u64 = default_idle_ns,
+     nap_ns: u64 = default_nap_ns,
++    /// While idle, poll the CQ once every this many proxy passes (TF_DS_RDMA_POLL_EVERY; 1: every pass).
++    poll_every: u32 = default_poll_every,
+     // TF_DS_KV_SHARD's sized transfers (sendRows / recvRows): a sendRows not yet paired with its recvRows. Their
+     // collect waits on the latest sequence this rank staged, so no other ring transfer may be issued in between.
+     rows: RowPairing = .{},
+@@ -274,6 +297,7 @@ pub const Ring = struct {
+         if (s.slots < 2 or s.slots > seqs.max_slots or s.max_bytes == 0 or s.max_bytes % 64 != 0) return error.BadInfo;
+         const idle_ns = try envIdleNs();
+         const nap_ns = try envNapNs();
++        const poll_every = try envPollEvery();
+         const r = try gpa.create(Ring);
+         errdefer gpa.destroy(r);
+         var verbs = try Verbs.open(null);
+@@ -289,7 +313,7 @@ pub const Ring = struct {
+         var scalars = try cuda.DeviceBuffer.alloc(d, 80);
+         errdefer scalars.free();
+         try scalars.fill8(0, null);
+-        r.* = .{ .d = d, .verbs = verbs, .k = k, .s = s, .rank = rank, .world = world, .hr = hr, .send = send, .recv = recv, .meta = meta, .scalars = scalars, .idle_ns = idle_ns, .nap_ns = nap_ns };
++        r.* = .{ .d = d, .verbs = verbs, .k = k, .s = s, .rank = rank, .world = world, .hr = hr, .send = send, .recv = recv, .meta = meta, .scalars = scalars, .idle_ns = idle_ns, .nap_ns = nap_ns, .poll_every = poll_every };
+         r.v = &r.verbs;
+         errdefer for (r.nics[0..r.nd]) |*n| r.closeNic(n);
+         for (devices) |name| {
+@@ -444,6 +468,7 @@ pub const Ring = struct {
+         var quiet: u64 = 0; // passes with nothing posted or reaped
+         var quiet_since: u64 = monotonicNs();
+         var drowsy = false;
++        var poll_tick: u32 = 0;
+         while (r.running.load(.monotonic)) {
+             const ring = @atomicLoad(u64, r.doorbell(), .acquire);
+             var busy = posted < ring;
+@@ -467,32 +492,43 @@ pub const Ring = struct {
+                 }
+                 posted = q;
+             }
+-            for (r.nics[0..nd], 0..) |nic, d| {
+-                const k = nic.ctx.ops.poll_cq(nic.cq, wc.len, &wc);
+-                if (k < 0) {
+-                    r.fail("ibv_poll_cq failed");
+-                    return;
+-                }
+-                busy = busy or k > 0;
+-                for (wc[0..@intCast(k)]) |w| {
+-                    if (w.status != vabi.wc_success) {
+-                        r.fail(r.v.statusText(w.status));
++            // While the ring is idle (no doorbell and no write still owing completions), a CQ poll cannot see a
++            // local send; it can only see an unexpected peer receive. Polling every pass spends a core's time on
++            // empty CQs beside decode, so poll once every TF_DS_RDMA_POLL_EVERY passes instead; a busy ring polls every
++            // pass as before. The interval bounds a peer's completion delay to N spins.
++            var poll = true;
++            if (r.poll_every > 1 and !drowsy and posted == ring and !sendsPending(&sends)) {
++                poll_tick +%= 1;
++                poll = poll_tick % r.poll_every == 0;
++            }
++            if (poll) {
++                for (r.nics[0..nd], 0..) |nic, d| {
++                    const k = nic.ctx.ops.poll_cq(nic.cq, wc.len, &wc);
++                    if (k < 0) {
++                        r.fail("ibv_poll_cq failed");
+                         return;
+                     }
+-                    if (w.opcode == wc_recv_rdma_with_imm) {
+-                        const p = r.peerOf(nic, w.qp_num) orelse {
+-                            r.fail("receive completion on an unknown QP");
++                    busy = busy or k > 0;
++                    for (wc[0..@intCast(k)]) |w| {
++                        if (w.status != vabi.wc_success) {
++                            r.fail(r.v.statusText(w.status));
+                             return;
+-                        };
+-                        const got = arrivals.arrive(p, d, w.imm_data);
+-                        var q = got.from;
+-                        while (q <= got.to) : (q += 1) @atomicStore(u64, r.flagAt(q, p), q, .release);
+-                        postRecv(nic.ctx, nic.qps[p].?) catch {
+-                            r.fail("ibv_post_recv failed");
+-                            return;
+-                        };
+-                    } else if (sends.complete(w.wr_id)) |q| {
+-                        @atomicStore(u64, &r.sent()[@as(usize, @intCast(q % r.s.slots))], q, .release);
++                        }
++                        if (w.opcode == wc_recv_rdma_with_imm) {
++                            const p = r.peerOf(nic, w.qp_num) orelse {
++                                r.fail("receive completion on an unknown QP");
++                                return;
++                            };
++                            const got = arrivals.arrive(p, d, w.imm_data);
++                            var q = got.from;
++                            while (q <= got.to) : (q += 1) @atomicStore(u64, r.flagAt(q, p), q, .release);
++                            postRecv(nic.ctx, nic.qps[p].?) catch {
++                                r.fail("ibv_post_recv failed");
++                                return;
++                            };
++                        } else if (sends.complete(w.wr_id)) |q| {
++                            @atomicStore(u64, &r.sent()[@as(usize, @intCast(q % r.s.slots))], q, .release);
++                        }
+                     }
+                 }
+             }
+@@ -754,6 +790,19 @@ test "the RDMA proxy's idle back-off parses its settings" {
+     try std.testing.expectError(error.BadRdmaNap, parseNapNs("0"));
+     for ([_][]const u8{ "", "-1", "x", "18446744073709551615" }) |bad|
+         try std.testing.expectError(error.BadRdmaNap, parseNapNs(bad));
++    try std.testing.expectEqual(default_poll_every, try parsePollEvery("1"));
++    try std.testing.expectEqual(@as(u32, 8), try parsePollEvery("8"));
++    try std.testing.expectEqual(@as(u32, 1024), try parsePollEvery("1024"));
++    for ([_][]const u8{ "", "0", "1025", "-1", "x", "1.5" }) |bad|
++        try std.testing.expectError(error.BadRdmaPoll, parsePollEvery(bad));
++    var sends: seqs.Sends = .{ .need = 2, .slots = 4 };
++    try std.testing.expect(!sendsPending(&sends));
++    _ = sends.complete(1);
++    try std.testing.expect(sendsPending(&sends));
++    _ = sends.complete(1);
++    try std.testing.expect(!sendsPending(&sends));
++    _ = sends.complete(2);
++    try std.testing.expect(sendsPending(&sends));
+ }
+ 
+ test "RDMA MTU negotiation is symmetric for every supported port MTU and rejects invalid metadata" {
