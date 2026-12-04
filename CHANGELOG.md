@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-04 — branch `perf/config-grid-2026-12-04` (no engine change)
+
+- `docs/perf-grid-2026-12-04.md`: a recipe-only A/B grid for the levers the receipts support but this pair has not
+  measured: `TF_DS_SOLO_OVERHEAD=1` + `TF_DS_NO_COPIES=1` (Blackfold 0002/0003, 125K solo code 91.5 -> 92.8 tok/s on
+  the same class), `TF_DS_PROMPT_GEMM_ROWS=64/32`, the `TF_FILL_*` grid (`CHUNKS=2`, `ROUNDS=2`, `CUT_IN=4096`),
+  `TF_DS_IDX_SPLIT=1` at 64K/`=0` at 128K, one-variable NCCL/RoCE rows (`CUMEM=0`, `MIN_NCHANNELS=8`, `NTHREADS=256`,
+  `IB_MERGE_NICS=0`, `ALGO=Ring/Tree`, `BUFFSIZE=2097152`, `IB_TC=106`, `IB_QPS_PER_CONNECTION=4`), pool/display KV,
+  and sampled T26/T27. No image change; each row is a restart. It also lists the settled/rejected rows not to retry.
 ## 2026-12-04 — `0075` (`117932e`), the served build
 
 > This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.
