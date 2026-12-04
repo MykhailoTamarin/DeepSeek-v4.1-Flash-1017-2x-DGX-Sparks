@@ -35,12 +35,12 @@ question. Record every image tag and boot line.
    fork; `exact` 44/44.
 5. `perf/decode-depth-overhead` (0078): build once; restart with `TF_DS_DEPTH_OVERHEAD_MS=0/2/4/6/8`;
    1/2/4 streams, fresh and warm; `exact` at the best row.
-6. `perf/prefill-pass-8192-optin` (0079): build; `SPILL_GIB=0`, `PROMPT_ALIAS=1`,
-   `TF_DS_PASS_ROWS=8192`, `TF_DS_ARENA_GIB=5` (6 if needed); boot log; cold 8K/32K/64K/128K vs
-   4,096; `exact` 44/44; memory during a 120K prompt. If memory fails, stop and report.
-7. `perf/rdma-poll-every` (0080): build once; restart with `TF_RDMA_POLL_EVERY=1` (control), `8`,
+6. `perf/rdma-poll-every` (0080): build once; restart with `TF_RDMA_POLL_EVERY=1` (control), `8`,
    `64`; decode 1/4 streams at 8K/125K code/prose; `exact` 44/44; 30-minute soak; check the first
    request after a 2 s quiet spell is not delayed.
+7. `perf/pool-mask-fastpath` (0081): build; cold 8K/32K/64K/128K vs the live `0075` image; `exact`
+   44/44; boot scratch/arena unchanged. Do not test 8,192-row passes: rejected in `LOCAL.md` §6.2
+   (`perf/prefill-pass-8192-v2`, +0.4-2.2% at +2.4 GiB arena).
 8. Restore `develop` and the original `.env`/`local.sh`; `PREPARE=1 ./start.sh restart`; verify boot,
    `toolcheck`, smoke, `exact` 44/44; report the final state.
 
