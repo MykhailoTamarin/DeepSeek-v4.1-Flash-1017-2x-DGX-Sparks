@@ -35,7 +35,7 @@ question. Record every image tag and boot line.
    fork; `exact` 44/44.
 5. `perf/decode-depth-overhead` (0078): build once; restart with `TF_DS_DEPTH_OVERHEAD_MS=0/2/4/6/8`;
    1/2/4 streams, fresh and warm; `exact` at the best row.
-6. `perf/rdma-poll-every` (0080): build once; restart with `TF_RDMA_POLL_EVERY=1` (control), `8`,
+6. `perf/rdma-poll-every` (0080): build once; restart with `TF_DS_RDMA_POLL_EVERY=1` (control), `8`,
    `64`; decode 1/4 streams at 8K/125K code/prose; `exact` 44/44; 30-minute soak; check the first
    request after a 2 s quiet spell is not delayed.
 7. `perf/pool-mask-fastpath` (0081): build; cold 8K/32K/64K/128K vs the live `0075` image; `exact`
