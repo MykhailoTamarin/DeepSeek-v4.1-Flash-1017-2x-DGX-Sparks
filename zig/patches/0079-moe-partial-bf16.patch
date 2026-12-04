@@ -1,0 +1,135 @@
+# 0079-moe-partial-bf16: TF_DS_MOE_PARTIAL_BF16=1 (default off) casts the MoE partial pm [cap,D] fp32 to bf16,
+# gathers it as ncclBfloat16 into gm_b [world,cap,D], then widens it to the fp32 gm the post reads. The exchange
+# halves (~84 MB -> ~42 MB per layer per 8K chunk sent per rank). Not bit-exact: the partials are rounded to bf16
+# before the cross-rank sum; the gate is quality + non-inferiority, not exact identity. The 2D split keeps fp32.
+# Also fixes the decodeLaunches test calls for the 'places' argument the 0073/0075 series added (test only).
+diff --git a/zig/src/families/dsv41/exl3_experts.zig b/zig/src/families/dsv41/exl3_experts.zig
+index e6816d09a..a61009089 100644
+--- a/zig/src/families/dsv41/exl3_experts.zig
++++ b/zig/src/families/dsv41/exl3_experts.zig
+@@ -473,19 +473,19 @@ test "a TP2 DeepSeek-V4.1 rank's decode scratch and windows" {
+ test "a decode window under the scratch's rows, up to the kernel's member list" {
+     const ex: weights.Experts = .{ .trellis = 0, .gate_ptr = 0, .up_ptr = 0, .down_ptr = 0, .gate_k2 = 0, .up_k2 = 0, .down_k2 = 0, .suh_g = 0, .suh_u = 0, .svh_g = 0, .svh_u = 0, .suh_d = 0, .svh_d = 0, .count = 385, .dims = 5120, .width = 1152, .down_k = 1152, .down_n = 5120, .k2_gu = .{ 6, 10 }, .k2_d = .{ 6, 10 } };
+     var sc: DecodeScratch = .{ .rows = 100, .slots = 7, .xg = 0, .xu = 0, .xd = 0, .z = 0, .y = 0, .cnt_gu = 0, .cnt_d = 0, .epoch = 0, .ready = 0, .ready_cnt = 0, .ids = 0, .count = 0, .members = 0 };
+-    for ([_]usize{ 0, 100, 101, 128 }) |r| try std.testing.expectError(error.NotADecodeWindow, decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, r, 10));
++    for ([_]usize{ 0, 100, 101, 128 }) |r| try std.testing.expectError(error.NotADecodeWindow, decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, r, 10, null));
+     for ([_]usize{ 1, 63, 64, 99 }) |r| {
+-        const ls = try decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, r, 10);
++        const ls = try decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, r, 10, null);
+         // a place's member tiles: gate / up's z holds 2 * splits * tiles, down's tiles
+         try std.testing.expectEqual(@as(u32, @intCast(2 * 4 * ((r + 15) / 16))), ls[1].cfg.grid.z);
+         try std.testing.expectEqual(@as(u32, @intCast((r + 15) / 16)), ls[2].cfg.grid.z);
+     }
+     // 127 rows: eight member tiles, the most the scratch of 128 rows serves
+     sc.rows = 128;
+-    const wide = try decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, 127, 10);
++    const wide = try decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, 127, 10, null);
+     try std.testing.expectEqual(@as(u32, 64), wide[1].cfg.grid.z);
+     try std.testing.expectEqual(@as(u32, 8), wide[2].cfg.grid.z);
+-    try std.testing.expectError(error.NotADecodeWindow, decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, 128, 10));
++    try std.testing.expectError(error.NotADecodeWindow, decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, 128, 10, null));
+     // the kernel takes no more than 128 member rows whatever the scratch holds
+     sc.rows = 200;
+     try std.testing.expect(!isWindow(sc, 129));
+diff --git a/zig/src/families/dsv41/layer_main.zig b/zig/src/families/dsv41/layer_main.zig
+index 4b1fb8f42..8de6f5ca4 100644
+--- a/zig/src/families/dsv41/layer_main.zig
++++ b/zig/src/families/dsv41/layer_main.zig
+@@ -876,7 +876,7 @@ fn runChunk(run: *Run, eng: *const prompt.Engine, ch: *prompt.Chunk, caches: *co
+         if (checked and !try run.check(try std.fmt.bufPrint(&label_buf, "L{d} moe in", .{li}), mo, ch.x)) return false;
+         prompt.moe(eng, ch, li) catch |err| return report(w_out, rank, li, "moe", err);
+         if (checked and !try run.check(try std.fmt.bufPrint(&label_buf, "L{d} moe partial", .{li}), fx.find(att.?.call, "Model.moe", l, "out"), ch.pm)) return false;
+-        try prompt.gather(eng, ch, ch.pm, ch.gm);
++        try prompt.gatherMoe(eng, ch);
+         if (checked) {
+             const mg = fx.find(mo.?.call, "Comm.gather", null, "out") orelse return report(w_out, rank, li, "moe gather fixture", error.NoLayerFixture);
+             if (!try run.check(try std.fmt.bufPrint(&label_buf, "L{d} moe gather", .{li}), mg, ch.gm)) return false;
+diff --git a/zig/src/families/dsv41/model.zig b/zig/src/families/dsv41/model.zig
+index 4cf49db97..66f4a633a 100644
+--- a/zig/src/families/dsv41/model.zig
++++ b/zig/src/families/dsv41/model.zig
+@@ -1491,7 +1491,7 @@ pub const Model = struct {
+             if (pt) |t| try t.mark(m.stream, .mix_ffn);
+             try prompt.moe(e, ch, li);
+             if (pt) |t| try t.mark(m.stream, .moe);
+-            try prompt.gather(e, ch, ch.pm, ch.gm);
++            try prompt.gatherMoe(e, ch);
+             if (pt) |t| try t.mark(m.stream, .gather_m);
+             prompt.endLayer(ch);
+         }
+diff --git a/zig/src/families/dsv41/prompt.zig b/zig/src/families/dsv41/prompt.zig
+index 87cf156d6..f194c6498 100644
+--- a/zig/src/families/dsv41/prompt.zig
++++ b/zig/src/families/dsv41/prompt.zig
+@@ -293,6 +293,8 @@ pub const Chunk = struct {
+     wts: u64, // fp32 [cap, slots]
+     pm: u64, // fp32 [cap, D]: the MoE partial
+     gm: u64, // fp32 [world, cap, D]: its gather (the pending post)
++    pm_b: u64 = 0, // bf16 [cap, D]: the MoE partial under TF_DS_MOE_PARTIAL_BF16
++    gm_b: u64 = 0, // bf16 [world, cap, D]: its gather under TF_DS_MOE_PARTIAL_BF16
+     xs: exl3_experts.Scratch,
+     // Model._moe_scratch's decode scratch: windows under 64 rows (a prompt's small chunk, every decode round), one for
+     // every layer of the same slots and experts, its epoch carried from call to call
+@@ -346,6 +348,7 @@ pub const Chunk = struct {
+         const ex = l0.experts;
+         const sl = e.slots();
+         aliasEnv();
++        partial_bf16 = if (e.two != null) false else if (std.c.getenv("TF_DS_MOE_PARTIAL_BF16")) |v| std.mem.eql(u8, std.mem.span(v), "1") else false;
+         // TF_DS_PROMPT_ALIAS: the large scratch in five regions, a region's members never live at once, each written
+         // whole by its own launches before a read:
+         //   0: ekg (the Engram gather), xs.z (the experts), ws.w (inside a GEMM), cand (a keyed indexer), gm (a MoE
+@@ -423,6 +426,12 @@ pub const Chunk = struct {
+         ch.wts_vl = try a.take(cap * sl * 4);
+         try rg.take(a, 2, &ch.pm, cap * d * 4);
+         try rg.take(a, 0, &ch.gm, e.world * cap * d * 4);
++        // The bf16 partial and its gather live beside the fp32 ones: the cast reads pm while writing pm_b, and the
++        // widen reads gm_b while writing gm, so they cannot alias (the shared regions alias their members).
++        if (partial_bf16) {
++            ch.pm_b = try a.take(cap * d * 2);
++            ch.gm_b = try a.take(e.world * cap * d * 2);
++        }
+         // compressed layers: the smallest ratio sets the most compressed entries a row can see
+         var min_ratio: usize = 0;
+         for (e.w.layers) |lay| {
+@@ -1018,6 +1027,8 @@ pub fn mm(e: *const Engine, ch: *const Chunk, l: weights.Linear, x: u64, ldx: us
+ /// TF_DS_REPLAY_FLOOR=1 (model.zig sets it on every rank): a small chunk whose window reaches below the floor reads it
+ /// by the gather path (off: ring mode, as the served lane reads, the slot's previous request's keys below the floor).
+ pub var replay_floor = false;
++/// TF_DS_MOE_PARTIAL_BF16: gather the MoE partial as bf16 (half the exchange), then widen it to fp32 for the post.
++pub var partial_bf16 = false;
+ 
+ /// TP2 splits prompt_keys row blocks and all-gathers their selections. TF_DS_IDX_SPLIT unset enables this at 65,536
+ /// compressed keys; "1" enables every eligible width, other values disable it. Both ranks must agree (model.zig).
+@@ -1464,6 +1475,17 @@ pub fn gather(e: *const Engine, ch: *const Chunk, src: u64, dst: u64) !void {
+     try e.comm.allGather(src, dst, ch.n * e.c.hidden, .f32, e.s);
+ }
+ 
++/// The MoE partial's gather: bf16 under TF_DS_MOE_PARTIAL_BF16 (the exchange halves; gm is the fp32 copy the post
++/// reads), else the fp32 gather. The 2D split keeps the fp32 path.
++pub fn gatherMoe(e: *const Engine, ch: *const Chunk) !void {
++    if (partial_bf16 and e.two == null) {
++        try e.comm.allGather(ch.pm_b, ch.gm_b, ch.n * e.c.hidden, .bf16, e.s);
++        try e.ops.toF32(e.s, ch.gm_b, ch.gm, e.world * ch.n * e.c.hidden);
++        return;
++    }
++    try e.comm.allGather(ch.pm, ch.gm, ch.n * e.c.hidden, .f32, e.s);
++}
++
+ /// Layer `li`'s FFN mixes: hc_pre_pf with the gathered attention partials posted into the streams first; x the MoE's
+ /// input rows, pre_f / post / comb the FFN's.
+ pub fn ffnMixes(e: *const Engine, ch: *Chunk, li: usize) !void {
+@@ -1496,8 +1518,12 @@ pub fn moe(e: *const Engine, ch: *Chunk, li: usize) !void {
+     try routeSpans(e, ch, lay, shared_id, sl, kc);
+     if (e.two) |t| return t.experts(e, ch, lay); // 2D: gate / up here, the intermediate's exchange, down here
+     // routed(): a chunk of fewer than EXACT_ROWS rows (Engine.window_rows) takes the decode window's fused path and scratch
+-    if (prompt_rows.moeInWindow(n, e.window_rows)) return exl3_experts.decode(e.ex, e.s, lay.experts, ch.xsd, ch.x, d, ch.pick, ch.wts, ch.pm, n, c.swiglu_limit, null);
+-    try exl3_experts.prompt(e.ex, e.s, lay.experts, ch.xs, ch.x, d, ch.pick, ch.wts, ch.pm, n, c.swiglu_limit);
++    if (prompt_rows.moeInWindow(n, e.window_rows)) {
++        try exl3_experts.decode(e.ex, e.s, lay.experts, ch.xsd, ch.x, d, ch.pick, ch.wts, ch.pm, n, c.swiglu_limit, null);
++    } else {
++        try exl3_experts.prompt(e.ex, e.s, lay.experts, ch.xs, ch.x, d, ch.pick, ch.wts, ch.pm, n, c.swiglu_limit);
++    }
++    if (partial_bf16) try e.ops.toBf16(e.s, ch.pm, ch.pm_b, n * d);
+ }
+ 
+ /// The VL routing (Gate.forward's bias = where(image_mask, bias_vl, bias)) as the served build runs it (recording v0's
