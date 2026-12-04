@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — branch `perf/prefill-robustness` (unmeasured)
+
+- `zig/patches/0077-prefill-robustness.patch` (always on): an aborted stretch capture joins its side/prefetch forks
+  before ending the capture, returning the body's error instead of CUDA 904 (`STREAM_CAPTURE_UNJOINED`), and a draft
+  pass graph is owned by the cache before its first launch so a failed launch cannot free a handle still in the map.
+  Ported from TensorFold `a8ff91e07` (issue #31) and the 4-Spark kit's `0040`; replies keep their bits. Test: cancel a
+  long cold prompt mid-capture, then a normal request; `tools/exact.py` 44/44.
 ## 2026-12-04 — `0075` (`117932e`), the served build
 
 > This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.
