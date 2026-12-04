@@ -19,11 +19,14 @@ question. Record every image tag and boot line.
 1. Baseline (`develop`): boot checks, `toolcheck`, temp-0 smoke, `exact` 44/44; prefill 8K/32K/64K/
    128K cold 3 reps (unique nonce, `cached=0`), decode 1/2/4 streams 256 tokens 5 reps, short TTFT
    64/100/128 10 reps, 251K/90 s abort retry, cold 60K + short at 8 s.
-2. Config grid (`perf/config-grid-2026-12-04`, no rebuild): run A3 (`TF_DS_SOLO_OVERHEAD=1` +
-   `TF_DS_NO_COPIES=1`), D1/D3 (`TF_FILL_CHUNKS=2`, `TF_FILL_CUT_IN=4096`), C
+2. Config grid (`perf/config-grid-2026-12-04`, no rebuild): run A1/A2/A3 (`TF_DS_SOLO_OVERHEAD=1`,
+   `TF_DS_NO_COPIES=1`, both), D1/D3 (`TF_FILL_CHUNKS=2`, `TF_FILL_CUT_IN=4096`), C
    (`TF_DS_PROMPT_GEMM_ROWS=64/32`), F1/F2/F4 (`NCCL_CUMEM_ENABLE=0 NCCL_CUMEM_HOST_ENABLE=0`,
-   `NCCL_MIN_NCHANNELS=8`, `NCCL_IB_MERGE_NICS=0`), E (`TF_DS_IDX_SPLIT=1` at 64K, `=0` at 128K).
-   Restart per row; record the table; restore `.env`/`local.sh`.
+   `NCCL_MIN_NCHANNELS=8`, `NCCL_IB_MERGE_NICS=0`), E (`TF_DS_IDX_SPLIT=1` at 64K, `=0` at 128K),
+   plus `TF_DS_L2_PREFETCH=1` and `TF_DS_HC_SIDE=1`. Restart per row; record the table; restore
+   `.env`/`local.sh`. Caveat: `TF_DS_NO_COPIES=1` is workload-dependent (bertho_tp2 reports
+   -5.9/-6.0% at 4 streams on repetitive prompts and -3.6% 224K prefill, byte-identical); test
+   4-stream repetitive/code prompts and a 224K prefill before adopting.
 3. `perf/cancel-point-ladder` (0076): `PREPARE=1 ./start.sh restart`; 251K/90 s abort 3x; compare
    cached tokens/TTFT with baseline; clean prefill and `exact` 44/44.
 4. `perf/prefill-robustness` (0077): build; 251K/90 s abort then a normal request; no 904/stuck
@@ -33,7 +36,10 @@ question. Record every image tag and boot line.
 6. `perf/prefill-pass-8192-optin` (0079): build; `SPILL_GIB=0`, `PROMPT_ALIAS=1`,
    `TF_DS_PASS_ROWS=8192`, `TF_DS_ARENA_GIB=5` (6 if needed); boot log; cold 8K/32K/64K/128K vs
    4,096; `exact` 44/44; memory during a 120K prompt. If memory fails, stop and report.
-7. Restore `develop` and the original `.env`/`local.sh`; `PREPARE=1 ./start.sh restart`; verify boot,
+7. `perf/rdma-poll-every` (0080): build once; restart with `TF_RDMA_POLL_EVERY=1` (control), `8`,
+   `64`; decode 1/4 streams at 8K/125K code/prose; `exact` 44/44; 30-minute soak; check the first
+   request after a 2 s quiet spell is not delayed.
+8. Restore `develop` and the original `.env`/`local.sh`; `PREPARE=1 ./start.sh restart`; verify boot,
    `toolcheck`, smoke, `exact` 44/44; report the final state.
 
 For each branch report: branch/commit, image tag, boot lines, config diff, baseline-vs-branch table,
