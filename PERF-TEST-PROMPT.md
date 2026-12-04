@@ -21,7 +21,7 @@ question. Record every image tag and boot line.
 1. Baseline (`develop`): boot checks, `toolcheck`, temp-0 smoke, `exact` 44/44; prefill 8K/32K/64K/
    128K cold 3 reps (unique nonce, `cached=0`), decode 1/2/4 streams 256 tokens 5 reps, short TTFT
    64/100/128 10 reps, 251K/90 s abort retry, cold 60K + short at 8 s.
-2. Config grid (`perf/config-grid-2026-12-04`, no rebuild): run A1/A2/A3 (`TF_DS_SOLO_OVERHEAD=1`,
+2. Config grid (`perf/config-grid-2026-12-04`, no rebuild): `PREPARE=0 ./start.sh restart` per row; run A1/A2/A3 (`TF_DS_SOLO_OVERHEAD=1`,
    `TF_DS_NO_COPIES=1`, both), D1/D2/D3 (`TF_FILL_CHUNKS=2`, `TF_FILL_ROUNDS=2/4`, `TF_FILL_CUT_IN=4096`), C
    (`TF_DS_PROMPT_GEMM_ROWS=64/32`), F1/F2/F4 (`NCCL_CUMEM_ENABLE=0 NCCL_CUMEM_HOST_ENABLE=0`,
    `NCCL_MIN_NCHANNELS=8`, `NCCL_IB_MERGE_NICS=0`), E (`TF_DS_IDX_SPLIT=1` at 64K, `=0` at 128K),
