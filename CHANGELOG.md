@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — branch `perf/pool-mask-fastpath` (unmeasured)
+
+- `zig/patches/0081-pool-mask-fastpath.patch` (always on when the pool mask is built): `0075`'s `apply_pool_bits`
+  reads the 32-block mask word once (zero -> fill -inf, all-ones -> skip, else per-thread bit test) and `pool_pick_bits`
+  builds the row's words in a 16 KiB shared bitset instead of up to `candidate_blocks` global atomics. Same bits as
+  `0075`; aims to recover the measured -0.5 % prefill. Test: `tools/exact.py` 44/44, cold 8K/32K/64K/128K prefill vs
+  `0075`, scratch/arena unchanged.
 ## 2026-12-04 — `0075` (`117932e`), the served build
 
 > This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.

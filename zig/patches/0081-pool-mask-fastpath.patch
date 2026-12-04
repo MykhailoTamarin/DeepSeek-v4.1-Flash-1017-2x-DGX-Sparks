@@ -1,0 +1,74 @@
+# 0081-pool-mask-fastpath: the 0075 candidate-pool bit mask's kernels get a word-level fast path.
+#
+# apply_pool_bits: with candidate_block=8 a 256-thread block covers 32 blocks, one u32 mask word. Read it once;
+# a zero word fills the span with -inf, an all-ones word changes nothing, else each thread tests its own block.
+# pool_pick_bits: build the row's words in a 16 KiB shared bitset (shared atomicOr) and write them once, instead
+# of up to candidate_blocks global atomics. Same bits/semantics as 0075; 0075 measured -0.5% prefill from the
+# bit-packed mask, these aim to recover it.
+#
+# Test: exact 44/44 (and the 0075 kernel conformance if available); cold 8K/32K/64K/128K prefill vs 0075;
+# boot scratch/arena unchanged; no memory change.
+diff --git a/zig/kernels/cuda/dsv41_ops.cu b/zig/kernels/cuda/dsv41_ops.cu
+index 0a73d7a87..b4a2a3779 100644
+--- a/zig/kernels/cuda/dsv41_ops.cu
++++ b/zig/kernels/cuda/dsv41_ops.cu
+@@ -495,17 +495,31 @@ extern "C" __global__ void tf_ds_pool_pick_bits_kernel(const float* bmax, long l
+                                                        int k, unsigned int* mask, long long ms, int* cblk) {
+     const int r = blockIdx.x;
+     const float ninf = -__int_as_float(0x7f800000);
+-    if (mask != nullptr) {
+-        const int nw = (nb + 31) / 32;
++    const int nw = (nb + 31) / 32;
++    // The picks of a row share words; a 16 KiB shared bitset turns up to candidate_blocks global atomics into
++    // shared atomics and one word-per-thread write. Past 4096 words (nb > 131072) fall back to the global path.
++    __shared__ unsigned int smask[4096];
++    const bool shared_ok = mask != nullptr && nw <= 4096;
++    if (shared_ok) {
++        for (int w = threadIdx.x; w < nw; w += blockDim.x) smask[w] = 0u;
++        __syncthreads();
++    } else if (mask != nullptr) {
+         for (int w = threadIdx.x; w < nw; w += blockDim.x) mask[(long long)r * ms + w] = 0u;
+         __syncthreads();
+     }
+     for (int j = threadIdx.x; j < k; j += blockDim.x) {
+         const long long c = idx[(long long)r * k + j];
+         const bool ok = bmax[(long long)r * bs + c] > ninf;
+-        if (mask != nullptr && ok) atomicOr(&mask[(long long)r * ms + (c >> 5)], 1u << (unsigned)(c & 31));
++        if (ok) {
++            if (shared_ok) atomicOr(&smask[c >> 5], 1u << (unsigned)(c & 31));
++            else if (mask != nullptr) atomicOr(&mask[(long long)r * ms + (c >> 5)], 1u << (unsigned)(c & 31));
++        }
+         if (cblk != nullptr) cblk[(long long)r * k + j] = ok ? (int)c : -1;
+     }
++    if (shared_ok) {
++        __syncthreads();
++        for (int w = threadIdx.x; w < nw; w += blockDim.x) mask[(long long)r * ms + w] = smask[w];
++    }
+ }
+ 
+ // model.py apply_candidates against the bit mask: -inf at every position whose block the row's pool leaves out (mask
+@@ -515,6 +529,24 @@ extern "C" __global__ void tf_ds_apply_pool_bits_kernel(float* score, long long
+                                                         const unsigned int* mask, long long ms) {
+     const int r = blockIdx.y;
+     const float ninf = -__int_as_float(0x7f800000);
++    // The served bsize is 8 and a 256-thread block covers exactly 32 blocks, one mask word. Read that word once:
++    // a zero word fills the span with -inf, an all-ones word changes nothing, else each thread tests its own block.
++    if (bsize == 8 && blockDim.x == 256) {
++        const int w = blockIdx.x;
++        const unsigned int bits = mask[(long long)r * ms + w];
++        const int base = blockIdx.x * 256;
++        if (bits == 0u) {
++            for (int j = base + threadIdx.x; j < width; j += gridDim.x * 256) score[(long long)r * ss + j] = ninf;
++            return;
++        }
++        if (bits == 0xffffffffu) return;
++        const unsigned int bit = 1u << (unsigned)(threadIdx.x >> 3);
++        if ((bits & bit) == 0) {
++            const int j = base + threadIdx.x;
++            if (j < width) score[(long long)r * ss + j] = ninf;
++        }
++        return;
++    }
+     for (int j = blockIdx.x * blockDim.x + threadIdx.x; j < width; j += gridDim.x * blockDim.x) {
+         const int b = j / bsize;
+         if ((mask[(long long)r * ms + (b >> 5)] & (1u << (unsigned)(b & 31))) == 0) score[(long long)r * ss + j] = ninf;
