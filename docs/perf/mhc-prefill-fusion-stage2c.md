@@ -1,9 +1,10 @@
 # perf/mhc-prefill-fusion-stage2c — split-path integration (DGX Spark)
 
 Branch: `perf/mhc-prefill-fusion-stage2c` (base `origin/develop` @ `4aee5eb`).
-Status: **integration implemented** (`0079-mhc-prefill-split-fused.patch`); the switch is
-`TF_DS_MHC_PREFILL_FUSED=1`, default off (`hcPrePf` stays the path). The exact gate decides
-whether it is kept; the integration is only worth an A/B after `tools/exact.py` is 44/44.
+Status: **integration implemented, exact gate FAILED — disarmed, no A/B**
+(`0079-mhc-prefill-split-fused.patch`; image `66da96e881c0`). The switch is
+`TF_DS_MHC_PREFILL_FUSED=1`, default off (`hcPrePf` is the path). Cause: the wiring's `xin` is
+wrong for this engine (below), so this is blocked on new kernel work, not on a rounding fix.
 
 ## What is staged
 
@@ -32,6 +33,25 @@ whether it is kept; the integration is only worth an A/B after `tools/exact.py` 
   `ch.h_alt`, `layer_input` = `ch.x`) -> `gemm_pk` on `ch.h_alt` -> `coef` (`post`/`comb`/`pre`).
   The first (unposted) sublayer still takes `hcPre`.
 
+## Gate result (12-05) — FAILED, disarmed
+
+Image `66da96e881c0`, OFF and ON on that same image, `SPILL_GIB=64`, both ranks,
+`exact.py` set 2: **44/44 cases differ**, and every ON reply degenerates (most run to the 192-token
+cap; e.g. `len_1`: 10 tokens `44046c9e0fad` OFF vs 192 tokens `7771dce00caf` ON, `finish_reason`
+length). A clean re-run after removing an agent-side host process (a runaway `grep /` using
+2.9 GiB) reproduced it exactly (`exact-on2.json`). OFF is healthy on the same image
+(`toolcheck` OK, temp-0 smoke `DEPLOYMENT OK`, arena 2940, model 103.68 GiB).
+
+**Cause (structural):** the plan wired `post_li`'s `xin = ch.x`. In TensorFold, at a posted mix
+`ch.x` is the sublayer's **input** rows (the previous mix's layer_input), while `x_in` must be the
+sublayer's **output**: the attention/MoE gather (`ch.ga`/`ch.gm`), which this engine holds as
+**fp32 `[world, R, D]`** partials and sums over TP2 *inside* `_hc_mix_pf`/`_hc_post`. The reference
+`mhc_prefill_post_li` takes one **bf16 `[T, H]`** `xin` (vLLM's post-all-reduce tensor) and has no
+`world` dimension. Feeding `ch.x` is a large semantic error, hence the degenerate replies. A
+correct integration needs either a bitwise pre-reduction of the fp32 gather to the kernel's bf16
+input, or a `post_li` variant over `[world, R, D]` fp32 — and it must be validated against
+`_hc_mix_pf`, not against the reference's single-rank composition.
+
 ## Bitwise status (measured 12-05)
 
 - The reference split path (`post_li` + `coef`) is bitwise to the reference `gemm_pk` composition at
@@ -54,6 +74,9 @@ whether it is kept; the integration is only worth an A/B after `tools/exact.py` 
    TTFT 64/100/128 (10), `validate`/`toolcheck`/`needle`, both ranks' memory and logs.
 4. Restore `develop` (`PREPARE=0 ./start.sh restart`), confirm `5f093eacf193`.
 
+Step 3 (the A/B) was **not run**: step 2 failed 44/44. Evidence:
+`runs/perf/mhc-prefill-fusion-stage2c/` (`exact-off.json`, `exact-on2.json`, `exact-compare.txt`).
+
 ## Expected
 
 The vLLM perf5 bundle (BF16 MoE out + fused mHC + short-prompt graph) measured
@@ -63,8 +86,9 @@ less fused than `mega`, so the gain may be smaller. Treat any prefill number as
 
 ## Rollback
 
-`git switch develop`; the branch has no serving effect until the integration
-patch is added. Do not delete `runs/perf/` or the staged reference.
+`git switch develop`; the branch is not merged and the switch is off, so it has no serving
+effect. Image `66da96e881c0` stays on both Sparks. Do not delete `runs/perf/` or the staged
+reference.
 
 ## Attribution
 
