@@ -1,0 +1,17 @@
+=== on 2026-12-04T23:40:20+02:00 ===
+               total        used        free      shared  buff/cache   available
+Mem:           121Gi       112Gi       1.1Gi       243Mi       9.0Gi       8.7Gi
+               total        used        free      shared  buff/cache   available
+Mem:           121Gi       111Gi       5.3Gi       243Mi       6.7Gi        10Gi
+# HELP tensorfold:prompt_cache_memory_hits Prompt passes that resumed a kept state in memory.
+# TYPE tensorfold:prompt_cache_memory_hits counter
+tensorfold:prompt_cache_memory_hits 22
+# HELP tensorfold:prompt_cache_memory_misses Prompt lookups that found no usable kept state.
+# TYPE tensorfold:prompt_cache_memory_misses counter
+tensorfold:prompt_cache_memory_misses 129
+# HELP tensorfold:prompt_cache_disk_hits Lookups whose durable point was longer than the best usable memory state.
+# TYPE tensorfold:prompt_cache_disk_hits counter
+tensorfold:prompt_cache_disk_hits 7
+# HELP tensorfold:prompt_cache_disk_queries Probes that reached the disk tier's lookup.
+# TYPE tensorfold:prompt_cache_disk_queries counter
+tensorfold:prompt_cache_disk_queries 32

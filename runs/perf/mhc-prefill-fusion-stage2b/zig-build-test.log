@@ -1,0 +1,66 @@
+
+=============
+== PyTorch ==
+=============
+
+NVIDIA Release 26.07 (build 373437299)
+PyTorch Version 2.13.0a0+9186a08
+Container image Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+Copyright (c) 2014-2024 Facebook Inc.
+Copyright (c) 2011-2014 Idiap Research Institute (Ronan Collobert)
+Copyright (c) 2012-2014 Deepmind Technologies    (Koray Kavukcuoglu)
+Copyright (c) 2011-2012 NEC Laboratories America (Koray Kavukcuoglu)
+Copyright (c) 2011-2013 NYU                      (Clement Farabet)
+Copyright (c) 2006-2010 NEC Laboratories America (Ronan Collobert, Leon Bottou, Iain Melvin, Jason Weston)
+Copyright (c) 2006      Idiap Research Institute (Samy Bengio)
+Copyright (c) 2001-2004 Idiap Research Institute (Ronan Collobert, Samy Bengio, Johnny Mariethoz)
+Copyright (c) 2015      Google Inc.
+Copyright (c) 2015      Yangqing Jia
+Copyright (c) 2013-2016 The Caffe contributors
+All rights reserved.
+
+Various files include modifications (c) NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+
+GOVERNING TERMS: The software and materials are governed by the NVIDIA Software License Agreement
+(found at https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-software-license-agreement/)
+and the Product-Specific Terms for NVIDIA AI Products
+(found at https://www.nvidia.com/en-us/agreements/enterprise-software/product-specific-terms-for-ai-products/).
+
+WARNING: The NVIDIA Driver was not detected.  GPU functionality will not be available.
+   Use the NVIDIA Container Toolkit to start this container with GPU support; see
+   https://docs.nvidia.com/datacenter/cloud-native/ .
+
+NOTE: The SHMEM allocation limit is set to the default of 64MB.  This may be
+   insufficient for PyTorch.  NVIDIA recommends the use of the following flags:
+   docker run --gpus all --ipc=host --ulimit memlock=-1 --ulimit stack=67108864 ...
+
+       /opt/zig/lib/std/testing.zig:57:5: 0x130424f in expectEqual (test)
+           return expectEqualInner(T, expected, actual);
+           ^
+       /src/zig/src/core/spill/store_test.zig:1757:5: 0x13042cb in test.spill store: the GLM 0110 checks and the native port's own, all pass (test)
+           try testing.expectEqual(@as(usize, 0), failed);
+           ^
+error: 'spill.fsio.test.a partial direct write off the 4 KiB grid finishes buffered' failed:
+       /src/zig/src/core/spill/fsio.zig:56:5: 0x12272d7 in mapErrno (test)
+           return switch (e) {
+           ^
+       /src/zig/src/core/spill/fsio.zig:531:20: 0x12e2157 in pwrite (test)
+               if (n < 0) return mapErrno(c.errno(n));
+                          ^
+       /src/zig/src/core/spill/fsio.zig:68:23: 0x1238c0f in pwrite1 (test)
+           if (h.pwrite) |f| return f(h.ctx, fd, buf, off);
+                             ^
+       /src/zig/src/core/spill/fsio.zig:266:37: 0x1237c07 in put (test)
+                                   else => return e,
+                                           ^
+       /src/zig/src/core/spill/fsio.zig:638:9: 0x12e1b37 in test.a partial direct write off the 4 KiB grid finishes buffered (test)
+           _ = try w.put(dir, "p.blk", .{ .aligned = .{ .buf = buf, .len = alignment + 7 } });
+               ^
+failed command: /tmp/zc/o/f1204b01373bb40c5c24970eec64c589/test --cache-dir=/tmp/zc --seed=0x2bfb3e58 --listen=-
+
+Build Summary: 19/23 steps succeeded (2 failed); 257/259 tests passed (2 failed)
+test transitive failure
++- run test 34 pass, 2 fail (36 total)
++- run test transitive failure
+   +- compile test debug native 1 errors
+

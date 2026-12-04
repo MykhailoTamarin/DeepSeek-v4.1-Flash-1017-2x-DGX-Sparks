@@ -1,0 +1,25 @@
+[prefill]
+  prefill prompt    7868 (cached 0) ttft    3.55s prefill   2218.1 tok/s | out    1 decode    n/a tok/s
+  prefill prompt    7859 (cached 0) ttft    3.50s prefill   2248.2 tok/s | out    1 decode    n/a tok/s
+  prefill prompt    7867 (cached 0) ttft    3.49s prefill   2253.8 tok/s | out    1 decode    n/a tok/s
+  prefill prompt   31408 (cached 0) ttft   12.98s prefill   2420.0 tok/s | out    1 decode    n/a tok/s
+  prefill prompt   31423 (cached 0) ttft   13.51s prefill   2326.0 tok/s | out    1 decode    n/a tok/s
+  prefill prompt   31408 (cached 0) ttft   12.90s prefill   2434.7 tok/s | out    1 decode    n/a tok/s
+  prefill prompt   62743 (cached 0) ttft   25.67s prefill   2444.7 tok/s | out    1 decode    n/a tok/s
+  prefill prompt   62818 (cached 0) ttft   25.63s prefill   2451.1 tok/s | out    1 decode    n/a tok/s
+  prefill prompt   62783 (cached 0) ttft   25.75s prefill   2437.7 tok/s | out    1 decode    n/a tok/s
+  prefill prompt  125660 (cached 0) ttft   55.18s prefill   2277.3 tok/s | out    1 decode    n/a tok/s
+  prefill prompt  125577 (cached 0) ttft   55.21s prefill   2274.6 tok/s | out    1 decode    n/a tok/s
+  prefill prompt  125625 (cached 0) ttft   56.42s prefill   2226.6 tok/s | out    1 decode    n/a tok/s
+
+summary (medians):
+  prefill.8192.ttft_s                  3.5
+  prefill.8192.tok_s                   2248.18
+  prefill.32768.ttft_s                 12.98
+  prefill.32768.tok_s                  2419.97
+  prefill.65536.ttft_s                 25.67
+  prefill.65536.tok_s                  2444.68
+  prefill.131072.ttft_s                55.21
+  prefill.131072.tok_s                 2274.62
+  errors                               0
+wrote runs/perf/moe-partial-bf16/prefill-off1.json

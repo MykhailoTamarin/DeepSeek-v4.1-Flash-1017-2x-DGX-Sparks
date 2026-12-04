@@ -1,0 +1,47 @@
+A: runs/perf/moe-partial-bf16/exact-off.json label='off' drafts=auto/['True'] 2026-12-04T23:20:05+0200
+B: runs/perf/moe-partial-bf16/exact-on.json label='on' drafts=auto/['True'] 2026-12-04T23:34:59+0200
+ok       conc_1: prompt=599 out=18 sha=c98a03b51cfc cached(A/B)=0/0
+ok       conc_2: prompt=1197 out=23 sha=8173c254966c cached(A/B)=0/0
+ok       conc_3: prompt=1792 out=23 sha=8173c254966c cached(A/B)=0/0
+ok       conc_4: prompt=2389 out=23 sha=8173c254966c cached(A/B)=0/0
+ok       conc_5: prompt=2986 out=23 sha=8173c254966c cached(A/B)=0/0
+ok       conc_6: prompt=3586 out=23 sha=8173c254966c cached(A/B)=0/0
+ok       conc_7: prompt=4180 out=23 sha=8173c254966c cached(A/B)=0/0
+MISMATCH conc_8: completion_tokens: 23 vs 20; text_sha: 996f1e6735a3e53073541cfd78583e776390e6a838929f3ea4e6527fa0e9966d vs 8aebb3a190d4053c35c1e4926bd401260393e9c574eb4edb2e4029ee0e97cc13; token_sha(server): 8173c254966c vs 8bb2e3475bbb; cached(A/B)=0/0
+ok       conv_A1: prompt=5974 out=11 sha=c7b0e613dc42 cached(A/B)=0/0
+MISMATCH conv_A2: completion_tokens: 16 vs 20; text_sha: 35ab7ff98c42a8d02e954ac27a99f8e2aaab3e9c0855021f9104de23185a47d3 vs 70c0457827e831ab5862c7fbba4f5da339ef92cda354b170e4850d54fd7e7965; token_sha(server): cffef21d3914 vs b45d802184b6; cached(A/B)=4096/4096
+MISMATCH conv_A3: prompt_sha: aa09a30a9bc7e7520e5927e8763f25dfa43fb8d24a2d148590c1cf8fc5c714f8 vs f078db85b6c08654f4b5f40dac3d85e4194a8af485e6a69766b85cd1944c2b47; prompt_tokens: 6024 vs 6028; cached(A/B)=4096/4096
+ok       conv_B1: prompt=5971 out=7 sha=ec32636cb5df cached(A/B)=0/0
+ok       conv_B2: prompt=5989 out=13 sha=9dce5bd1d31a cached(A/B)=4096/4096
+ok       conv_C1: prompt=5968 out=12 sha=74b2dceef366 cached(A/B)=0/0
+MISMATCH conv_C2: text_sha: e995a1a40e8c81161d56dae8bbe297faaf3448937b4d7a965f393a4a944b0afc vs 1c600ccc7c8bdd755b490b33daff1248ae9314e74a8c0b57fc1b650afd194e73; token_sha(server): d179e99ab74c vs 61d2658d73b9; cached(A/B)=4096/4096
+ok       len_1: prompt=5 out=10 sha=44046c9e0fad cached(A/B)=0/0
+ok       len_100: prompt=101 out=16 sha=a786f0aa3ad7 cached(A/B)=0/0
+ok       len_100000: prompt=99890 out=23 sha=8173c254966c cached(A/B)=0/98304
+MISMATCH len_20000: text_sha: 6b3a7d6659291329d96698199e1371d82294073ab9b780a950d29183d1473f49 vs 996f1e6735a3e53073541cfd78583e776390e6a838929f3ea4e6527fa0e9966d; token_sha(server): be2ed80d0989 vs 8173c254966c; cached(A/B)=0/18432
+MISMATCH len_2048: completion_tokens: 32 vs 23; text_sha: c7d91997f3bd4e3c195c34b53a3cbd8954d71192ec47320f9944b6b312c9af86 vs 996f1e6735a3e53073541cfd78583e776390e6a838929f3ea4e6527fa0e9966d; token_sha(server): 9ae0737ef744 vs 8173c254966c; cached(A/B)=0/0
+ok       len_2049: prompt=2052 out=23 sha=8173c254966c cached(A/B)=0/0
+ok       len_30000: prompt=29991 out=23 sha=8173c254966c cached(A/B)=0/28672
+ok       len_4096: prompt=4078 out=23 sha=8173c254966c cached(A/B)=0/0
+ok       len_50000: prompt=49962 out=23 sha=be2ed80d0989 cached(A/B)=0/49152
+MISMATCH len_64000: text_sha: 996f1e6735a3e53073541cfd78583e776390e6a838929f3ea4e6527fa0e9966d vs 6b3a7d6659291329d96698199e1371d82294073ab9b780a950d29183d1473f49; token_sha(server): 8173c254966c vs be2ed80d0989; cached(A/B)=0/63488
+MISMATCH len_8000: text_sha: 6b3a7d6659291329d96698199e1371d82294073ab9b780a950d29183d1473f49 vs 996f1e6735a3e53073541cfd78583e776390e6a838929f3ea4e6527fa0e9966d; token_sha(server): be2ed80d0989 vs 8173c254966c; cached(A/B)=0/0
+ok       longconv_A1: prompt=20194 out=11 sha=f73d716307bb cached(A/B)=0/18432
+MISMATCH longconv_A2: text_sha: 81ca924918ac4b4e691d39e7023dbd62d2d6e47a954a24c19fa43e411768d3e6 vs 9abf9bb2304a82af68bdd66b65c85c285e469960a525575dbe1e4343ec66c1ed; token_sha(server): b3b0eeeb51d9 vs 7a32f442a21d; cached(A/B)=18432/18432
+MISMATCH longresume_1: completion_tokens: 27 vs 22; text_sha: 75b01572036927605cbe4a5b1d0acc47c9da16e8e82dbe166a44f8919974cc7a vs bdeef8a40ee368e86a370a81fd780dd3532b9f36de66268862b15f4e85ec8c7f; token_sha(server): 7dd185efcf7c vs 98bd04d7daf7; cached(A/B)=0/22528
+MISMATCH longresume_1_again: completion_tokens: 27 vs 22; text_sha: 75b01572036927605cbe4a5b1d0acc47c9da16e8e82dbe166a44f8919974cc7a vs bdeef8a40ee368e86a370a81fd780dd3532b9f36de66268862b15f4e85ec8c7f; token_sha(server): 7dd185efcf7c vs 98bd04d7daf7; cached(A/B)=22528/22528
+MISMATCH longresume_2: completion_tokens: 86 vs 43; text_sha: 77d09117a51c6fa4929f30e90c0ab697bccc31490ef92a0fbb045439c6f6dc7d vs 21b462617b2567acb3cdc315aefdaf87f7ba62525f647dc8547fe6b939785ab9; token_sha(server): b6aa1fd9a871 vs f8f369dab43c; cached(A/B)=22528/22528
+MISMATCH repeat_2048: completion_tokens: 32 vs 23; text_sha: c7d91997f3bd4e3c195c34b53a3cbd8954d71192ec47320f9944b6b312c9af86 vs 996f1e6735a3e53073541cfd78583e776390e6a838929f3ea4e6527fa0e9966d; token_sha(server): 9ae0737ef744 vs 8173c254966c; cached(A/B)=0/0
+ok       resume_1: prompt=7964 out=23 sha=8173c254966c cached(A/B)=0/0
+ok       resume_1_again: prompt=7964 out=23 sha=8173c254966c cached(A/B)=6144/6144
+MISMATCH resume_2: text_sha: c303bf1b0b97c57970a35fc9b6dc815d125519264719b7b6c4fb1b71ea88ed94 vs 7dd4223a6cd64358d85c524b5fab4667cb1009797f38315e4b2e9bd68eabfc54; token_sha(server): f384bf8d893d vs 3aa6194a5b28; cached(A/B)=6144/6144
+MISMATCH resume_3: text_sha: 43c00012c80ea9cedff35175e367522e51692846168d4d27f56ca50ef70b7efb vs ed48c462984f4dd3e314613ea79aeef1a4dbea555d2e2392499306b0c5b4a9e8; token_sha(server): 2e02a335db8a vs fca958fa0e13; cached(A/B)=6144/6144
+ok       solo_1: prompt=599 out=18 sha=c98a03b51cfc cached(A/B)=0/0
+ok       solo_2: prompt=1197 out=23 sha=8173c254966c cached(A/B)=0/0
+ok       solo_3: prompt=1792 out=23 sha=8173c254966c cached(A/B)=0/0
+ok       solo_4: prompt=2389 out=23 sha=8173c254966c cached(A/B)=2048/2048
+ok       solo_5: prompt=2986 out=23 sha=8173c254966c cached(A/B)=2048/2048
+ok       solo_6: prompt=3586 out=23 sha=8173c254966c cached(A/B)=2048/2048
+ok       solo_7: prompt=4180 out=23 sha=8173c254966c cached(A/B)=2048/2048
+MISMATCH solo_8: completion_tokens: 23 vs 20; text_sha: 996f1e6735a3e53073541cfd78583e776390e6a838929f3ea4e6527fa0e9966d vs 8aebb3a190d4053c35c1e4926bd401260393e9c574eb4edb2e4029ee0e97cc13; token_sha(server): 8173c254966c vs 8bb2e3475bbb; cached(A/B)=4096/4096
+RESULT: DIFFERENT (16 problem(s), 44 cases)

@@ -1,0 +1,97 @@
+
+=============
+== PyTorch ==
+=============
+
+NVIDIA Release 26.07 (build 373437299)
+PyTorch Version 2.13.0a0+9186a08
+Container image Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+Copyright (c) 2014-2024 Facebook Inc.
+Copyright (c) 2011-2014 Idiap Research Institute (Ronan Collobert)
+Copyright (c) 2012-2014 Deepmind Technologies    (Koray Kavukcuoglu)
+Copyright (c) 2011-2012 NEC Laboratories America (Koray Kavukcuoglu)
+Copyright (c) 2011-2013 NYU                      (Clement Farabet)
+Copyright (c) 2006-2010 NEC Laboratories America (Ronan Collobert, Leon Bottou, Iain Melvin, Jason Weston)
+Copyright (c) 2006      Idiap Research Institute (Samy Bengio)
+Copyright (c) 2001-2004 Idiap Research Institute (Ronan Collobert, Samy Bengio, Johnny Mariethoz)
+Copyright (c) 2015      Google Inc.
+Copyright (c) 2015      Yangqing Jia
+Copyright (c) 2013-2016 The Caffe contributors
+All rights reserved.
+
+Various files include modifications (c) NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+
+GOVERNING TERMS: The software and materials are governed by the NVIDIA Software License Agreement
+(found at https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-software-license-agreement/)
+and the Product-Specific Terms for NVIDIA AI Products
+(found at https://www.nvidia.com/en-us/agreements/enterprise-software/product-specific-terms-for-ai-products/).
+
+WARNING: The NVIDIA Driver was not detected.  GPU functionality will not be available.
+   Use the NVIDIA Container Toolkit to start this container with GPU support; see
+   https://docs.nvidia.com/datacenter/cloud-native/ .
+
+NOTE: The SHMEM allocation limit is set to the default of 64MB.  This may be
+   insufficient for PyTorch.  NVIDIA recommends the use of the following flags:
+   docker run --gpus all --ipc=host --ulimit memlock=-1 --ulimit stack=67108864 ...
+
+test
++- run test w
+tf-cal {"stream": "probe", "rows": 3, "granted": 2, "kept": 1, "pred_sum": 1.710, "chances": [0.900, 0.810], "c": 0.687, "cal": 0.687, "next": [0.618, 0.382], "tokens": 2}
+tf-cal {"stream": "probe", "rows": 1, "granted": 0, "kept": 0, "pred_sum": 0.000, "chances": [], "c": 0.687, "cal": 0.687, "next": [], "tokens": 1}
+failed command: /tmp/zc/o/7406f7f81e90152620fcbbfb89853f88/test --cache-dir=/tmp/zc --seed=0xf8c48f4c --listen=-
+
+test
++- run test
+   +- compile test debug native 1 errors
+zig/src/families/dsv41/exl3_experts.zig:476:96: error: expected 10 argument(s), found 9
+    for ([_]usize{ 0, 100, 101, 128 }) |r| try std.testing.expectError(error.NotADecodeWindow, decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, r, 10));
+                                                                                               ^~~~~~~~~~~~~~
+zig/src/families/dsv41/exl3_experts.zig:377:5: note: function declared here
+pub fn decodeLaunches(ex: weights.Experts, sc: DecodeScratch, x: u64, x_stride: usize, pick: u64, wts: u64, out: u64, r: usize, limit: f32, places: ?usize) ![3]DecodeLaunch {
+~~~~^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+referenced by:
+    exl3_experts: zig/src/families/dsv41/dsv41.zig:34:34
+    test_0: zig/src/families/dsv41/dsv41.zig:95:12
+error: 1 compilation errors
+failed command: /opt/zig/zig test -Odebug --dep cuda --dep lanes --dep core --dep engine_api --dep fabric -Mroot=zig/src/families/dsv41/dsv41.zig -Odebug --dep kernel_options --dep stagger -Mcuda=zig/src/cuda/root.zig -Odebug -Mlanes=zig/src/core/lanes/lanes.zig -Odebug --dep tokenizer -Mcore=zig/src/core/root.zig -Odebug --dep lanes -Mengine_api=zig/src/core/engine_api.zig -Odebug -Mfabric=zig/src/fabric/fabric.zig -Mkernel_options=/tmp/zc/o/5e0827e0159221944289dcffba02ee16/options.zig -Odebug -Mstagger=zig/src/core/stagger.zig -Odebug -Mtokenizer=zig/src/core/tokenizer/tokenizer.zig -lc --cache-dir /tmp/zc --global-cache-dir /tmp/zgc --build-root . --name test --zig-lib-dir /opt/zig/lib/ --listen=-
+
+test
++- run test 34 pass, 2 fail (36 total)
+ed = .{ .buf = buf, .len = alignment + 7 } });
+        ^
+error: 'spill.store_test.test.spill store: the GLM 0110 checks and the native port's own, all pass' failed:
+            check failed at spill/store_test.zig:282
+       FAIL write faults: CheckFailed
+       expected 0, found 1
+       /opt/zig/lib/std/testing.zig:93:17: 0x1295367 in expectEqualInner__func_1418 (test)
+                       return error.TestExpectedEqual;
+                       ^
+       /opt/zig/lib/std/testing.zig:57:5: 0x130420f in expectEqual (test)
+           return expectEqualInner(T, expected, actual);
+           ^
+       /src/zig/src/core/spill/store_test.zig:1757:5: 0x130428b in test.spill store: the GLM 0110 checks and the native port's own, all pass (test)
+           try testing.expectEqual(@as(usize, 0), failed);
+           ^
+error: 'spill.fsio.test.a partial direct write off the 4 KiB grid finishes buffered' failed:
+       /src/zig/src/core/spill/fsio.zig:56:5: 0x1227297 in mapErrno (test)
+           return switch (e) {
+           ^
+       /src/zig/src/core/spill/fsio.zig:531:20: 0x12e2117 in pwrite (test)
+               if (n < 0) return mapErrno(c.errno(n));
+                          ^
+       /src/zig/src/core/spill/fsio.zig:68:23: 0x1238bcf in pwrite1 (test)
+           if (h.pwrite) |f| return f(h.ctx, fd, buf, off);
+                             ^
+       /src/zig/src/core/spill/fsio.zig:266:37: 0x1237bc7 in put (test)
+                                   else => return e,
+                                           ^
+       /src/zig/src/core/spill/fsio.zig:638:9: 0x12e1af7 in test.a partial direct write off the 4 KiB grid finishes buffered (test)
+           _ = try w.put(dir, "p.blk", .{ .align
+failed command: /tmp/zc/o/349f78ac5ab77de8d57973e0065ada3e/test --cache-dir=/tmp/zc --seed=0xf8c48f4c --listen=-
+
+Build Summary: 19/23 steps succeeded (2 failed); 257/259 tests passed (2 failed)
+test transitive failure
++- run test 34 pass, 2 fail (36 total)
++- run test transitive failure
+   +- compile test debug native 1 errors
+

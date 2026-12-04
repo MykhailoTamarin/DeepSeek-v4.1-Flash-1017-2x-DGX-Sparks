@@ -1,0 +1,10 @@
+branch: perf/mhc-prefill-fusion-stage2b
+head_sha: 2da9ce1b55668891acb75d41ac4143b211bdf196
+stage2a_image: tensorfold-dsv41:exl3-tp2-d8e92155558a
+base_image_used_for_cubin/host compile: tensorfold-dsv41:exl3-tp2-5f093eacf193
+env_sha256: 03ba0caf4808c8080bd097054523bdfbff8974f6986b3958008f304fbadcead9
+local_sh_sha256: 2da6768c9e19174fdd6ad0898812abef5598d31c69443313ae7ad500170c1f32
+cubin: mhc_prefill.cubin sha256 fb64e00f8bcf64a35ed6245f1a50ac6dc856a5ebd74875357a9415f4b9846e99, 236384 bytes, sm_121
+stage2a boot: 33.0 s loaded, arena 2940 MiB, KV 1901/0, pool 2236416, spill agreed (hcPrePf unchanged)
+GPU harness image: d8e92155558a, serve stopped for the run (rank owns the GPU)
+reference: vLLM kit 98341aa docker/patch/mhc_det.py + mhc_det.cu (NVRTC), fnp via md.pack_fn

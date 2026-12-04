@@ -1,0 +1,7 @@
+branch: perf/moe-prefill-fp8
+head_sha: d4d351d816975116a9e029506c9ab42fc362fe32
+image (host compile): tensorfold-dsv41:exl3-tp2-5f093eacf193
+env_sha256: 03ba0caf4808c8080bd097054523bdfbff8974f6986b3958008f304fbadcead9
+local_sh_sha256: 2da6768c9e19174fdd6ad0898812abef5598d31c69443313ae7ad500170c1f32
+head: 2190 MHz; worker: 2177 MHz; CONTEXT 1048576 POOL 2236416 PARALLEL 4 MAX_TOKENS 65536 SPILL 64
+serve: NOT booted with this branch (scaffold; engine still bf16 exl3_experts.prompt)

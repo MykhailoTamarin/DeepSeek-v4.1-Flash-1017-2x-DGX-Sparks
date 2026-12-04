@@ -1,0 +1,35 @@
+[decode]
+  decode  prompt      44 (cached 0) ttft    0.19s prefill    230.9 tok/s | out  256 decode   58.5 tok/s
+  decode  prompt      44 (cached 0) ttft    0.16s prefill    270.8 tok/s | out  256 decode   61.6 tok/s
+  decode  prompt      44 (cached 0) ttft    0.16s prefill    270.8 tok/s | out  256 decode   59.8 tok/s
+  decode  prompt      44 (cached 0) ttft    0.16s prefill    269.3 tok/s | out  256 decode   63.7 tok/s
+  decode  prompt      44 (cached 0) ttft    0.16s prefill    269.6 tok/s | out  256 decode   61.0 tok/s
+[multi]
+  multi x1 rep0: aggregate 61.3 tok/s, mean per-stream 61.3, errors 0
+  multi x1 rep1: aggregate 63.1 tok/s, mean per-stream 63.1, errors 0
+  multi x1 rep2: aggregate 61.9 tok/s, mean per-stream 61.9, errors 0
+  multi x1 rep3: aggregate 63.6 tok/s, mean per-stream 63.6, errors 0
+  multi x1 rep4: aggregate 63.0 tok/s, mean per-stream 63.0, errors 0
+  multi x2 rep0: aggregate 93.0 tok/s, mean per-stream 47.4, errors 0
+  multi x2 rep1: aggregate 86.4 tok/s, mean per-stream 44.3, errors 0
+  multi x2 rep2: aggregate 86.9 tok/s, mean per-stream 44.3, errors 0
+  multi x2 rep3: aggregate 89.9 tok/s, mean per-stream 46.0, errors 0
+  multi x2 rep4: aggregate 89.8 tok/s, mean per-stream 45.7, errors 0
+  multi x4 rep0: aggregate 125.3 tok/s, mean per-stream 33.1, errors 0
+  multi x4 rep1: aggregate 124.5 tok/s, mean per-stream 32.4, errors 0
+  multi x4 rep2: aggregate 120.8 tok/s, mean per-stream 32.0, errors 0
+  multi x4 rep3: aggregate 122.5 tok/s, mean per-stream 31.9, errors 0
+  multi x4 rep4: aggregate 100.6 tok/s, mean per-stream 29.1, errors 0
+
+summary (medians):
+  decode.tok_s                         61.0
+  decode.ttft_s                        0.16
+  decode.accepted_over_drafted         None
+  multi.1.aggregate_tok_s              62.95
+  multi.1.per_stream_tok_s             62.95
+  multi.2.aggregate_tok_s              89.83
+  multi.2.per_stream_tok_s             45.72
+  multi.4.aggregate_tok_s              122.5
+  multi.4.per_stream_tok_s             32.0
+  errors                               0
+wrote runs/perf/moe-partial-bf16/decode-off2.json

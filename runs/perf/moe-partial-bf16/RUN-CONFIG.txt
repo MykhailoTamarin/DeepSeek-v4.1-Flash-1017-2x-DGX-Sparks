@@ -1,0 +1,10 @@
+branch: perf/moe-partial-bf16
+head_sha: acfd9ea70da9af6eb1f1bbe71d1014e2e96a5b11
+image: tensorfold-dsv41:exl3-tp2-74a11d7fe37e
+env_sha256: 03ba0caf4808c8080bd097054523bdfbff8974f6986b3958008f304fbadcead9
+local_sh_sha256: 2da6768c9e19174fdd6ad0898812abef5598d31c69443313ae7ad500170c1f32
+context: 1048576  pool: 2236416  parallel: 4  max_tokens: 65536  spill_gib: 64
+clocks: head 2190 MHz, worker 2184 MHz
+env knob: TF_DS_MOE_PARTIAL_BF16 (unset=OFF, 1=ON), forwarded to both ranks
+boots: off1 (salt moe-bf16-off1-1796418476), on (moe-bf16-on-1796419488), off2 (moe-bf16-off2-...)
+arena: OFF 2940 MiB / ON 3060 MiB; PROMPT_ALIAS regions 1800 MiB both; KV 1901/0; pool 2236416

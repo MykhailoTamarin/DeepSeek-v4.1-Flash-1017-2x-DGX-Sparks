@@ -1,0 +1,11 @@
+packFn vs reference mhc_det.pack_fn, real layers.0 tensors from the served pack
+(45ee5d0fd106c94a3d77f721e09cbb2f50e5a16b), fn_w [24, 20480] f32:
+
+attn  reference sha256 4753086b3c405629b3965d6b032e59bcc8c80794b941af1f8209487bd476dbe8 len=1228800
+attn  zig packFn sha256 4753086b3c405629b3965d6b032e59bcc8c80794b941af1f8209487bd476dbe8 len=1228800  IDENTICAL
+ffn   reference sha256 bd3251c429385dd9a182bf059ee102e98a293613751b590090172545ecdfcc26 len=1228800
+ffn   zig packFn sha256 bd3251c429385dd9a182bf059ee102e98a293613751b590090172545ecdfcc26 len=1228800  IDENTICAL
+
+(Zig 0.17.0, packFn text copied verbatim from zig/src/families/dsv41/mhc_prefill.zig
+on branch perf/mhc-prefill-fusion-stage2b @ 2da9ce1; reference from vLLM kit
+98341aa docker/patch/mhc_det.py on CPU. Same length, byte equality.)

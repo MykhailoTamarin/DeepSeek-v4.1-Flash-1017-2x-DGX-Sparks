@@ -1,0 +1,226 @@
+
+=============
+== PyTorch ==
+=============
+
+NVIDIA Release 26.07 (build 373437299)
+PyTorch Version 2.13.0a0+9186a08
+Container image Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+Copyright (c) 2014-2024 Facebook Inc.
+Copyright (c) 2011-2014 Idiap Research Institute (Ronan Collobert)
+Copyright (c) 2012-2014 Deepmind Technologies    (Koray Kavukcuoglu)
+Copyright (c) 2011-2012 NEC Laboratories America (Koray Kavukcuoglu)
+Copyright (c) 2011-2013 NYU                      (Clement Farabet)
+Copyright (c) 2006-2010 NEC Laboratories America (Ronan Collobert, Leon Bottou, Iain Melvin, Jason Weston)
+Copyright (c) 2006      Idiap Research Institute (Samy Bengio)
+Copyright (c) 2001-2004 Idiap Research Institute (Ronan Collobert, Samy Bengio, Johnny Mariethoz)
+Copyright (c) 2015      Google Inc.
+Copyright (c) 2015      Yangqing Jia
+Copyright (c) 2013-2016 The Caffe contributors
+All rights reserved.
+
+Various files include modifications (c) NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+
+GOVERNING TERMS: The software and materials are governed by the NVIDIA Software License Agreement
+(found at https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-software-license-agreement/)
+and the Product-Specific Terms for NVIDIA AI Products
+(found at https://www.nvidia.com/en-us/agreements/enterprise-software/product-specific-terms-for-ai-products/).
+
+WARNING: The NVIDIA Driver was not detected.  GPU functionality will not be available.
+   Use the NVIDIA Container Toolkit to start this container with GPU support; see
+   https://docs.nvidia.com/datacenter/cloud-native/ .
+
+NOTE: The SHMEM allocation limit is set to the default of 64MB.  This may be
+   insufficient for PyTorch.  NVIDIA recommends the use of the following flags:
+   docker run --gpus all --ipc=host --ulimit memlock=-1 --ulimit stack=67108864 ...
+
+test
++- run test w
+tf-cal {"stream": "probe", "rows": 3, "granted": 2, "kept": 1, "pred_sum": 1.710, "chances": [0.900, 0.810], "c": 0.687, "cal": 0.687, "next": [0.618, 0.382], "tokens": 2}
+tf-cal {"stream": "probe", "rows": 1, "granted": 0, "kept": 0, "pred_sum": 0.000, "chances": [], "c": 0.687, "cal": 0.687, "next": [], "tokens": 1}
+failed command: /tmp/zc/o/2148f860ac64e41a5a748c81bcb11341/test --cache-dir=/tmp/zc --seed=0xb08cd0e5 --listen=-
+
+test
++- run test 34 pass, 2 fail (36 total)
+error: 'spill.store_test.test.spill store: the GLM 0110 checks and the native port's own, all pass' failed:
+            check failed at spill/store_test.zig:282
+       FAIL write faults: CheckFailed
+       expected 0, found 1
+       /opt/zig/lib/std/testing.zig:93:17: 0x1295367 in expectEqualInner__func_1418 (test)
+                       return error.TestExpectedEqual;
+                       ^
+       /opt/zig/lib/std/testing.zig:57:5: 0x130420f in expectEqual (test)
+           return expectEqualInner(T, expected, actual);
+           ^
+       /src/zig/src/core/spill/store_test.zig:1757:5: 0x130428b in test.spill store: the GLM 0110 checks and the native port's own, all pass (test)
+           try testing.expectEqual(@as(usize, 0), failed);
+           ^
+error: 'spill.fsio.test.a partial direct write off the 4 KiB grid finishes buffered' failed:
+       /src/zig/src/core/spill/fsio.zig:56:5: 0x1227297 in mapErrno (test)
+           return switch (e) {
+           ^
+       /src/zig/src/core/spill/fsio.zig:531:20: 0x12e2117 in pwrite (test)
+               if (n < 0) return mapErrno(c.errno(n));
+                          ^
+       /src/zig/src/core/spill/fsio.zig:68:23: 0x1238bcf in pwrite1 (test)
+           if (h.pwrite) |f| return f(h.ctx, fd, buf, off);
+                             ^
+       /src/zig/src/core/spill/fsio.zig:266:37: 0x1237bc7 in put (test)
+                                   else => return e,
+                                           ^
+       /src/zig/src/core/spill/fsio.zig:638:9: 0x12e1af7 in test.a partial direct write off the 4 KiB grid finishes buffered (test)
+           _ = try w.put(dir, "p.blk", .{ .aligned = .{ .buf = buf, .len = alignment + 7 } });
+               ^
+failed command: /tmp/zc/o/349f78ac5ab77de8d57973e0065ada3e/test --cache-dir=/tmp/zc --seed=0xb08cd0e5 --listen=-
+
+test
++- run test 380 pass, 1 fail, 1 crash (382 total)
+[default] (warn): dsv41 spill: rank 1's store scan made no progress for 150 ms (1 names read): the start fails
+error: 'lanes.test.TF_DS_KV_SHARD lanes: a round's windows reach the follower with part and generation; a move right after a round crossing a block copies its rows; the old generation is refused' failed:
+       [default] (warn): rank cache: reading bytes 82097..1139673 whole failed (ReadFailed); their entries are read one by one
+       [default] (warn): dsv41: an Engram row read failed on this rank (ReadFailed); the ranks end
+       [default] (warn): dsv41: an Engram row read failed on this rank (ReadFailed); the ranks end
+       [default] (warn): dsv41: an Engram row read failed on this rank (ReadFailed); the ranks end
+       [default] (warn): dsv41: an Engram row read failed on this rank (ReadFailed); the ranks end
+       [default] (warn): dsv41: an Engram row read failed on this rank (ReadFailed); the ranks end
+       [default] (warn): dsv41: an Engram row read failed on this rank (ReadFailed); the ranks end
+       [default] (warn): dsv41: Engram layer 1's table has 40 rows; its hashes reach 41
+       [default] (warn): dsv41: Engram layer 1's table has 40 rows; its hashes reach 41
+       [default] (warn): dsv41: Engram layer 14's table has 70 rows; its hashes reach 71
+       [default] (warn): dsv41: Engram layer 14's table has 70 rows; its hashes reach 71
+       [default] (warn): dsv41: an Engram row read failed on this rank (ReadFailed); the ranks end
+       [default] (warn): dsv41: an Engram row read failed on this rank (EndOfFile); the ranks end
+       [default] (warn): dsv41: an Engram row read failed on this rank (OutOfMemory); the ranks end
+       [default] (warn): dsv41: an Engram row read failed on this rank (RowOutOfRange); the ranks end
+       RDMA rank 0 peer 1 rail 0: gid_index=3 path_mtu=3
+       RDMA rank 0 peer 1 rail 0: gid_index=3 path_mtu=3
+       RDMA rank 0 peer 1 rail 0: gid_index=3 path_mtu=5
+       RDMA rank 0 peer 1 rail 0: gid_index=3 path_mtu=5
+       unexpected errno: 22
+       /opt/zig/lib/std/posix.zig:1674:40: 0x127e3c3 in unexpectedErrno (test)
+               std.debug.dumpCurrentStackTrace(.{});
+                                              ^
+       /opt/zig/lib/std/os/linux.zig:3087:55: 0x19f45e7 in sched_setaffinity (test)
+               else => |err| return std.posix.unexpectedErrno(err),
+                                                             ^
+       /src/zig/src/families/dsv41/rdma.zig:82:35: 0x19f4803 in placeProxy (test)
+           std.os.linux.sched_setaffinity(0, &set) catch return false;
+                                         ^
+       /src/zig/src/families/dsv41/rdma.zig:870:32: 0x19f44c3 in run (test)
+                   placed = placeProxy(cpu);
+                                      ^
+       /opt/zig/lib/std/Thread.zig:422:13: 0x19f431b in callFn__func_5591 (test)
+                   @call(.auto, f, args);
+                   ^
+       /opt/zig/lib/std/Thread.zig:753:30: 0x19f4187 in entryFn (test)
+                       return callFn(f, args_ptr.*);
+                                    ^
+       ???:?:?: 0xeaf74711595b in ??? (/lib/aarch64-linux-gnu/libc.so.6)
+       ???:?:?: 0xeaf74717b8db in ??? (/lib/aarch64-linux-gnu/libc.so.6)
+       TF_DS_T13_EXPERT_PRUNE: expected 1, stats, [stats:]<topp>,<min_k>[,kept|orig] (topp in (0, 1), min_k in 1..8)
+       TF_DS_T13_EXPERT_PRUNE: expected 1, stats, [stats:]<topp>,<min_k>[,kept|orig] (topp in (0, 1), min_k in 1..8)
+       TF_DS_T13_EXPERT_PRUNE: expected 1, stats, [stats:]<topp>,<min_k>[,kept|orig] (topp in (0, 1), min_k in 1..8)
+       TF_DS_T13_EXPERT_PRUNE: expected 1, stats, [stats:]<topp>,<min_k>[,kept|orig] (topp in (0, 1), min_k in 1..8)
+       TF_DS_T13_EXPERT_PRUNE: expected 1, stats, [stats:]<topp>,<min_k>[,kept|orig] (topp in (0, 1), min_k in 1..8)
+       TF_DS_T13_EXPERT_PRUNE: expected 1, stats, [stats:]<topp>,<min_k>[,kept|orig] (topp in (0, 1), min_k in 1..8)
+       TF_DS_T13_EXPERT_PRUNE: expected 1, stats, [stats:]<topp>,<min_k>[,kept|orig] (topp in (0, 1), min_k in 1..8)
+       TF_DS_T13_EXPERT_PRUNE: expected 1, stats, [stats:]<topp>,<min_k>[,kept|orig] (topp in (0, 1), min_k in 1..8)
+       TF_DS_T13_EXPERT_PRUNE: expected 1, stats, [stats:]<topp>,<min_k>[,kept|orig] (topp in (0, 1), min_k in 1..8)
+       TF_DS_T13_EXPERT_PRUNE: expected 1, stats, [stats:]<topp>,<min_k>[,kept|orig] (topp in (0, 1), min_k in 1..8)
+       TF_DS_T13_EXPERT_PRUNE: expected 1, stats, [stats:]<topp>,<min_k>[,kept|orig] (topp in (0, 1), min_k in 1..8)
+       TF_DS_T13_EXPERT_PRUNE: expected 1, stats, [stats:]<topp>,<min_k>[,kept|orig] (topp in (0, 1), min_k in 1..8)
+       TF_DS_T13_EXPERT_PRUNE: expected 1, stats, [stats:]<topp>,<min_k>[,kept|orig] (topp in (0, 1), min_k in 1..8)
+       TF_DS_T13_EXPERT_CAP: floor 4 above the rule's min_k 3; the cap is off
+       TF_DS_T13_EXPERT_CAP: needs TF_DS_T13_EXPERT_PRUNE on; the cap is off
+       TF_DS_T13_EXPERT_CAP: expected <experts>[,<floor>] (experts in 1..512, floor in 1..8)
+       TF_DS_T13_EXPERT_CAP: expected <experts>[,<floor>] (experts in 1..512, floor in 1..8)
+       TF_DS_T13_EXPERT_CAP: expected <experts>[,<floor>] (experts in 1..512, floor in 1..8)
+       TF_DS_T13_EXPERT_CAP: expected <experts>[,<floor>] (experts in 1..512, floor in 1..8)
+       TF_DS_T13_EXPERT_CAP: expected <experts>[,<floor>] (experts in 1..512, floor in 1..8)
+       TF_DS_T13_EXPERT_CAP: expected <experts>[,<floor>] (experts in 1..512, floor in 1..8)
+       TF_DS_T13_EXPERT_PRUNE: expected 1, stats, [stats:]<topp>,<min_k>[,kept|orig] (topp in (0, 1), min_k in 1..8)
+       TF_DS_T13_EXPERT_PRUNE: expected 1, stats, [stats:]<topp>,<min_k>[,kept|orig] (topp in (0, 1), min_k in 1..8)
+       TF_DS_T13_EXPERT_PRUNE: expected 1, stats, [stats:]<topp>,<min_k>[,kept|orig] (topp in (0, 1), min_k in 1..8)
+       TF_DS_T13_EXPERT_PRUNE: expected 1, stats, [stats:]<topp>,<min_k>[,kept|orig] (topp in (0, 1), min_k in 1..8)
+       TF_DS_T13_EXPERT_PRUNE: expected 1, stats, [stats:]<topp>,<min_k>[,kept|orig] (topp in (0, 1), min_k in 1..8)
+       TF_DS_T13_EXPERT_PRUNE: expected 1, stats, [stats:]<topp>,<min_k>[,kept|orig] (topp in (0, 1), min_k in 1..8)
+       TF_DS_T13_EXPERT_PRUNE: expected 1, stats, [stats:]<topp>,<min_k>[,kept|orig] (topp in (0, 1), min_k in 1..8)
+       TF_DS_T13_EXPERT_PRUNE: expected 1, stats, [stats:]<topp>,<min_k>[,kept|orig] (topp in (0, 1), min_k in 1..8)
+       TF_DS_T13_EXPERT_PRUNE: expected 1, stats, [stats:]<topp>,<min_k>[,kept|orig] (topp in (0, 1), min_k in 1..8)
+       TF_DS_T13_EXPERT_PRUNE: expected 1, stats, [stats:]<topp>,<min_k>[,kept|orig] (topp in (0, 1), min_k in 1..8)
+       TF_DS_T13_EXPERT_CAP: expected <experts>[,<floor>] (experts in 1..512, floor in 1..8)
+       TF_DS_T13_EXPERT_CAP: expected <experts>[,<floor>] (experts in 1..512, floor in 1..8)
+       TF_DS_T13_EXPERT_CAP: expected <experts>[,<floor>] (experts in 1..512, floor in 1..8)
+       TF_DS_T13_EXPERT_CAP: expected <experts>[,<floor>] (experts in 1..512, floor in 1..8)
+       TF_DS_T13_EXPERT_CAP: expected <experts>[,<floor>] (experts in 1..512, floor in 1..8)
+       TF_DS_T13_EXPERT_CAP: expected <experts>[,<floor>] (experts in 1..512, floor in 1..8)
+       TF_DS_T13_EXPERT_CAP: floor 4 above the rule's min_k 3; the cap is off
+       TF_DS_T13_EXPERT_CAP: needs TF_DS_T13_EXPERT_PRUNE on; the cap is off
+       TF_DS_T13_EXPERT_CAP: needs TF_DS_T13_EXPERT_PRUNE on; the cap is off
+       {"follow_refused": "NoFreeSlot"}
+       {"follow_refused": "ReadFailed"}
+       {"follow_refused": "EngramRankFault"}
+       {"follow_refused": "CommAborted"}
+       expected 12288, found 10240
+       /opt/zig/lib/std/testing.zig:93:17: 0x16beb37 in expectEqualInner__func_3456 (test)
+                       return error.TestExpectedEqual;
+                       ^
+       /opt/zig/lib/std/testing.zig:57:5: 0x197b997 in expectEqual (test)
+           return expectEqualInner(T, expected, actual);
+           ^
+       /src/zig/src/families/dsv41/lanes.zig:2748:5: 0x197ba93 in test.TF_DS_KV_SHARD lanes: a round's windows reach the follower with part and generation; a move right after a round crossing a block copies its rows; the old generation is refused (test)
+           try std.testing.expectEqual(@as(usize, 3 * c), pr.dev0.copies.items[0][2]);
+           ^
+error: 'rank_wire.test.a follower refuses an agreed whose digests are not the ones it answered hello with' terminated with signal ABRT with stderr:
+       [default] (warn): dsv41: a KV transfer of 16384 rows from 0 to 20480 failed: InjectedFailure
+       [default] (warn): dsv41: rank 1's KV transfer of 16384 rows from 0 to 20480 failed: InjectedFailure
+       [default] (warn): dsv41: rank 1's KV transfer of 16384 rows from 0 to 98304 across parts failed: InjectedFailure; this rank ends
+       [default] (warn): dsv41: a KV transfer of 16384 rows from 0 to 98304 did not complete: TransferTimeout; the ranks end
+       [default] (warn): dsv41: a KV transfer of 16384 rows from 0 to 98304 across parts failed: InjectedFailure; the ranks end
+       [default] (warn): dsv41: a KV transfer of 16384 rows from 0 to 98304 across parts failed: InjectedFailure; the ranks end
+       [default] (warn): dsv41: a KV transfer of 16384 rows from 0 to 98304 did not complete: TransferTimeout; the ranks end
+       [default] (warn): dsv41: rank 1's KV transfer of 16384 rows from 0 to 98304 was refused: CrossesPart
+       [default] (warn): dsv41: a KV transfer of 16384 rows from 0 to 98304 was refused: CrossesPart
+       [default] (warn): dsv41: rank 1's KV transfer of 16384 rows from 0 to 98304 was refused: CrossesPart
+       [default] (warn): dsv41: a KV transfer of 16384 rows from 0 to 98304 was refused: CrossesPart
+       [default] (warn): dsv41: rank 1's KV transfer of 16384 rows from 0 to 40960 failed: InjectedFailure
+       [default] (warn): dsv41: rank 1's side of a KV transfer of 16384 rows failed
+       [default] (warn): dsv41: rank 1's TF_DS_KV_SHARD_CARRY/_TWINS (1/0) differ from rank 0's (1/1)
+       thread 1182 panic: attempt to use null value
+       error return context:
+       /src/zig/src/families/dsv41/link.zig:72:72: 0x1638203 in bind (test)
+                   if (c.bind(fd, @ptrCast(&a), @sizeOf(c.sockaddr.in)) != 0) return error.BindFailed;
+                                                                              ^
+       /src/zig/src/families/dsv41/link.zig:37:17: 0x170fc4b in listen (test)
+               var l = try Listener.bind(ip, port);
+                       ^
+       /src/zig/src/families/dsv41/rank_wire.zig:2363:39: 0x18e3cfb in start__func_4893 (test)
+               for (0..s.n) |i| s.links[i] = try link.Link.listen(.{ 127, 0, 0, 1 }, s.peers[i].port);
+                                             ^
+       
+       stack trace:
+       /src/zig/src/families/dsv41/rank_wire.zig:2376:36: 0x1898c2f in finish (test)
+               for (s.links[0..s.n]) |x| x.?.send(&.{}) catch {};
+                                          ^
+       /src/zig/src/families/dsv41/rank_wire.zig:2434:19: 0x18e59ff in test.a follower refuses an agreed whose digests are not the ones it answered hello with (test)
+           defer s.finish();
+                         ^
+       /opt/zig/lib/compiler/test_runner.zig:143:68: 0x13173a3 in mainServer (test)
+                       const status: TestResults.Status = if (test_fn.func()) |v| s: {
+                                                                          ^
+       /opt/zig/lib/compiler/test_runner.zig:72:26: 0x13179b7 in main (test)
+               return mainServer(init) catch |err| panic("internal test runner failure: {t}", .{err});
+                                ^
+       /opt/zig/lib/std/start.zig:789:88: 0x131587f in callMain (test)
+           if (fn_info.param_types[0].? == std.process.Init.Minimal) return wrapMain(root.main(.{
+                                                                                              ^
+       ???:?:?: 0xeaf7470b84c3 in ??? (/lib/aarch64-linux-gnu/libc.so.6)
+       ???:?:?: 0xeaf7470b8597 in ??? (/lib/aarch64-linux-gnu/libc.so.6)
+       ???:?:?: 0x1200aef in ??? (???)
+failed command: /tmp/zc/o/3d407dbfc0e1cc62972665b35e0fb8d1/test --cache-dir=/tmp/zc --seed=0xb08cd0e5 --listen=-
+
+Build Summary: 20/23 steps succeeded (2 failed); 637/641 tests passed (3 failed, 1 crashed)
+test transitive failure
++- run test 34 pass, 2 fail (36 total)
++- run test 380 pass, 1 fail, 1 crash (382 total)
+

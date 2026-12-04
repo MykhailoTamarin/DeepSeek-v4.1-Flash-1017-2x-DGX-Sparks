@@ -1,0 +1,11 @@
+=== off1 2026-12-04T23:23:17+02:00 ===
+               total        used        free      shared  buff/cache   available
+Mem:           121Gi       112Gi       1.2Gi       243Mi       9.1Gi       8.9Gi
+               total        used        free      shared  buff/cache   available
+Mem:           121Gi       111Gi       5.3Gi       243Mi       6.7Gi        10Gi
+# HELP tensorfold:kv_cache_usage_ratio Tokens in a stream cache divided by that stream's context window.
+# TYPE tensorfold:kv_cache_usage_ratio gauge
+tensorfold:kv_cache_usage_ratio{pool="0"} 0
+# HELP tensorfold:kv_cache_usage_perc A stream's cache occupancy under vLLM's name; same streams and ratios as tensorfold:kv_cache_usage_ratio.
+# HELP tensorfold:prompt_cache_memory_hits Prompt passes that resumed a kept state in memory.
+# TYPE tensorfold:prompt_cache_memory_hits counter

@@ -1,0 +1,7 @@
+=== off2 2026-12-04T23:50:49+02:00 ===
+               total        used        free      shared  buff/cache   available
+Mem:           121Gi       112Gi       867Mi       243Mi        10Gi       9.5Gi
+               total        used        free      shared  buff/cache   available
+Mem:           121Gi       110Gi       6.0Gi       243Mi       6.7Gi        11Gi
+2177 MHz
+2190 MHz

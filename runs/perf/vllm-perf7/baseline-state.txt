@@ -1,0 +1,15 @@
+date: 2026-12-04T22:56:56+02:00
+head_sha: b5fc65fc868fb1fa9c8e31e8dcfd4313a86d1582
+branch: develop
+status: ?? runs/perf/;
+env_sha: 03ba0caf4808c8080bd097054523bdfbff8974f6986b3958008f304fbadcead9
+local_sh_sha: 2da6768c9e19174fdd6ad0898812abef5598d31c69443313ae7ad500170c1f32
+image_head: tensorfold-dsv41:exl3-tp2-5f093eacf193
+image_id: sha256:796b7965b3dcf6ffacf1fa4243f4ce6bd2a47be6b6f9a715f3b6cbfb038ee2ad
+clock: 2190 MHz
+context: 1048576
+pool: 2236416
+parallel: 4
+max_tokens: 65536
+spill_gib: 64
+salt_baseline: pre-restore
