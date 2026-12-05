@@ -265,8 +265,8 @@ def unsupported(layer, x2d, inners) -> str | None:
     if hidden % 128 or inter <= 0 or inter % 128 or hidden != int(getattr(layer, "_exl3_hidden_size", hidden)):
         return f"hidden {hidden} / intermediate {inter} not multiples of 128"
     flags = tuple(getattr(layer, "_exl3_codebook_flags", ()))
-    if flags != (True, False, True, False, True, False):
-        return f"codebook flags {flags} (MCG only)"
+    if flags != (False, True, False, True, False, True):
+        return f"codebook flags {flags} (mul1 only; EAQ v1)"
     k, k_d = int(getattr(layer, "_exl3_k", -1)), int(getattr(layer, "_exl3_k_d", -1))
     if k not in (2, 3, 4) or k_d not in (2, 3, 4):
         return f"K_gu/K_d {k}/{k_d}"

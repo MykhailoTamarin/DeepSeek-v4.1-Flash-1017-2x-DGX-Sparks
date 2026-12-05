@@ -43,7 +43,7 @@ constexpr int kSlabItems = 16;         // items rotated per L2-resident slab (16
 constexpr int kRowsW2 = kMt2 / 8;      // down epilogue rows per warp
 constexpr int kKb = 128;               // k-block: one Hadamard block of the input dim
 constexpr int kCpitch = 136;           // fp32 epilogue tile row pitch (floats; conflict-free float2 stores)
-constexpr int kCbMcg = 1;              // exl3_dq codebook index for MCG
+constexpr int kCbMcg = 0;              // exl3_dq codebook index for mul1 (EAQ v1); was 1 (MCG)
 constexpr float kRScale = 0.088388347648f;  // 1 / sqrt(128), ExLlamaV3's constant
 
 // ctrl[]: written by worklist_kernel, read by the two persistent kernels.
