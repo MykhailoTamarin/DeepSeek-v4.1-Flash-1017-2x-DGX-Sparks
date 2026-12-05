@@ -1,0 +1,35 @@
+[decode]
+  decode  prompt      41 (cached 0) ttft    0.16s prefill    249.6 tok/s | out  256 decode   57.7 tok/s
+  decode  prompt      41 (cached 0) ttft    0.16s prefill    257.6 tok/s | out  256 decode   62.8 tok/s
+  decode  prompt      41 (cached 0) ttft    0.16s prefill    258.5 tok/s | out  256 decode   61.4 tok/s
+  decode  prompt      41 (cached 0) ttft    0.16s prefill    255.0 tok/s | out  256 decode   62.2 tok/s
+  decode  prompt      41 (cached 0) ttft    0.16s prefill    256.0 tok/s | out  256 decode   61.2 tok/s
+[multi]
+  multi x1 rep0: aggregate 58.4 tok/s, mean per-stream 58.4, errors 0
+  multi x1 rep1: aggregate 59.5 tok/s, mean per-stream 59.5, errors 0
+  multi x1 rep2: aggregate 59.7 tok/s, mean per-stream 59.7, errors 0
+  multi x1 rep3: aggregate 54.7 tok/s, mean per-stream 54.7, errors 0
+  multi x1 rep4: aggregate 60.0 tok/s, mean per-stream 60.0, errors 0
+  multi x2 rep0: aggregate 89.1 tok/s, mean per-stream 46.1, errors 0
+  multi x2 rep1: aggregate 84.0 tok/s, mean per-stream 43.1, errors 0
+  multi x2 rep2: aggregate 88.6 tok/s, mean per-stream 45.8, errors 0
+  multi x2 rep3: aggregate 84.8 tok/s, mean per-stream 45.4, errors 0
+  multi x2 rep4: aggregate 81.0 tok/s, mean per-stream 41.5, errors 0
+  multi x4 rep0: aggregate 121.8 tok/s, mean per-stream 31.9, errors 0
+  multi x4 rep1: aggregate 125.7 tok/s, mean per-stream 32.9, errors 0
+  multi x4 rep2: aggregate 117.6 tok/s, mean per-stream 30.4, errors 0
+  multi x4 rep3: aggregate 114.0 tok/s, mean per-stream 29.9, errors 0
+  multi x4 rep4: aggregate 118.4 tok/s, mean per-stream 31.6, errors 0
+
+summary (medians):
+  decode.tok_s                         61.44
+  decode.ttft_s                        0.16
+  decode.accepted_over_drafted         None
+  multi.1.aggregate_tok_s              59.5
+  multi.1.per_stream_tok_s             59.5
+  multi.2.aggregate_tok_s              84.81
+  multi.2.per_stream_tok_s             45.4
+  multi.4.aggregate_tok_s              118.43
+  multi.4.per_stream_tok_s             31.63
+  errors                               0
+wrote runs/perf/engram-dedup-prefetch/off/decode.json

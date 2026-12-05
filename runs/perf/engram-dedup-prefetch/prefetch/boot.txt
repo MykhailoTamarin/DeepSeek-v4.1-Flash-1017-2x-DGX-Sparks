@@ -1,0 +1,14 @@
+== head clock ==
+clocks.current.sm [MHz]
+2190 MHz
+== head free ==
+               total        used        free      shared  buff/cache   available
+Mem:           121Gi       111Gi       4.1Gi       243Mi       7.2Gi         9Gi
+== head df ==
+/dev/nvme0n1p2  3.7T  933G  2.6T  27% /
+== worker ==
+clocks.current.sm [MHz]
+2184 MHz
+               total        used        free      shared  buff/cache   available
+Mem:           121Gi       110Gi       6.0Gi       243Mi       7.0Gi        11Gi
+/dev/nvme0n1p2  916G  619G  250G  72% /

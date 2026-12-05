@@ -1,0 +1,3 @@
+rank0 test switches: 0
+rank1 test switches: 0
+rank0 TF_FILL_CHUNKS: TF_FILL_CHUNKS=1

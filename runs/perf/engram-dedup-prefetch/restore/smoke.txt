@@ -1,0 +1,13 @@
+PASS health: {"status": "ok", "model": "deepseek-v4.1-flash", "model_ids": ["deepseek-v4.1-flash"], "max_batch_size": 4, "warming": false, "prompt_tokens_total": 358, "cached_tokens_total": 0, "generation_tokens_total": 68, "memory": {"active": 111495429316, "cache": 0, "peak": 111502597316}, "live": {"connectio
+PASS plain reply: finish=stop usage={'prompt_tokens': 11, 'completion_tokens': 3, 'total_tokens': 14, 'prompt_tokens_details': {'cached_tokens': 0}, 'completion_tokens_details': {'reasoning_tokens': 0}} text='Hello!'
+PASS no special-token leak
+PASS max_tokens: finish=length completion_tokens=5
+PASS stop string: finish=stop text='1 2 3 4 '
+PASS stream: [DONE]=True usage_chunk=True text='pong'
+PASS tool call: finish=tool_calls calls=[{"id": "call_d84af97f3a60646e12352700", "type": "function", "function": {"name": "add_tags", "arguments": "{\"doc_id\":42,\"tags\":[\"urgent\",\"finance\",\"q3\"]}"}}]
+PASS tool result round trip: finish=stop text='Done — document 42 now has the tags **urgent**, **finance**, and **q3**.'
+PASS greedy repeat: 'Red, blue, yellow' vs 'Red, blue, yellow'
+INFO thinking on: finish=stop reasoning_chars=49 content='17 × 23 = 391' keys=['content', 'reasoning_content', 'role']
+INFO thinking off: finish=stop reasoning_chars=0 content='17 * 23 = 391.' keys=['content', 'role']
+smoke: OK
+exit 0

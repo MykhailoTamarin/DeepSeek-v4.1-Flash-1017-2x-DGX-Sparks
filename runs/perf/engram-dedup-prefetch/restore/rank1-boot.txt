@@ -1,0 +1,1 @@
+info: dsv41: rank 1 KV caches: 1901 MiB on the display reserve (/dev/dri/card0), 0 MiB in normal memory

@@ -1,0 +1,25 @@
+[prefill]
+  prefill prompt    7859 (cached 0) ttft    3.12s prefill   2519.5 tok/s | out    1 decode    n/a tok/s
+  prefill prompt    7866 (cached 0) ttft    2.90s prefill   2711.7 tok/s | out    1 decode    n/a tok/s
+  prefill prompt    7866 (cached 0) ttft    2.90s prefill   2713.8 tok/s | out    1 decode    n/a tok/s
+  prefill prompt   31439 (cached 0) ttft   10.77s prefill   2919.8 tok/s | out    1 decode    n/a tok/s
+  prefill prompt   31419 (cached 0) ttft   10.76s prefill   2921.0 tok/s | out    1 decode    n/a tok/s
+  prefill prompt   31404 (cached 0) ttft   10.78s prefill   2914.5 tok/s | out    1 decode    n/a tok/s
+  prefill prompt   62773 (cached 0) ttft   21.24s prefill   2954.7 tok/s | out    1 decode    n/a tok/s
+  prefill prompt   62831 (cached 0) ttft   21.28s prefill   2952.0 tok/s | out    1 decode    n/a tok/s
+  prefill prompt   62804 (cached 0) ttft   21.24s prefill   2956.4 tok/s | out    1 decode    n/a tok/s
+  prefill prompt  125588 (cached 0) ttft   47.00s prefill   2672.2 tok/s | out    1 decode    n/a tok/s
+  prefill prompt  125516 (cached 0) ttft   46.97s prefill   2672.5 tok/s | out    1 decode    n/a tok/s
+  prefill prompt  125526 (cached 0) ttft   46.92s prefill   2675.2 tok/s | out    1 decode    n/a tok/s
+
+summary (medians):
+  prefill.8192.ttft_s                  2.9
+  prefill.8192.tok_s                   2711.73
+  prefill.32768.ttft_s                 10.77
+  prefill.32768.tok_s                  2919.79
+  prefill.65536.ttft_s                 21.24
+  prefill.65536.tok_s                  2954.74
+  prefill.131072.ttft_s                46.97
+  prefill.131072.tok_s                 2672.46
+  errors                               0
+wrote runs/perf/engram-dedup-prefetch/dedup/prefill.json

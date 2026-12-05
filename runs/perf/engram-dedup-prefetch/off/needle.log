@@ -1,0 +1,9 @@
+[needle]
+  needle  prompt  125605 (cached 0) ttft   47.92s prefill   2621.1 tok/s | out    9 decode   47.1 tok/s depth 0.6 CORRECT
+
+summary (medians):
+  needle.131072.correct                1/1
+  needle.131072.actual_prompt_tokens   125605
+  needle.131072.ttft_s                 47.92
+  errors                               0
+wrote runs/perf/engram-dedup-prefetch/off/needle.json

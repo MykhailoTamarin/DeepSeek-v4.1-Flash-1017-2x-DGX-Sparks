@@ -1,0 +1,11 @@
+PASS  text  'Paris' 0.1s
+PASS  thinking  reasoning 51 chars, answer '391'
+PASS  tool call  [{"id": "call_9c7403f78c1e08dc3cb2471b", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\"
+PASS  tool result  'The weather in Tokyo is currently **clear** with a temperature of **21°C** (abou'
+PASS  image  'Yellow circle'
+SKIP  video (no PyAV here)
+PASS  long prompt  21875 tokens, '8638', 0.9s
+PASS  concurrent == solo  8 of 8 equal
+
+all passed
+validate exit 0

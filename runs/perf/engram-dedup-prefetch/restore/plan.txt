@@ -1,0 +1,5 @@
+info: dsv41: pool 2236416 positions, off 2236416 a part; a conversation may use up to 1048576 tokens; compressed planes 1898 MiB a rank (1898 MiB replicated); arena 3053 MiB used
+info: dsv41: moe prefill fp8 self-check ok: max_rel=1.407e-3 rms_rel=2.800e-2 cos=0.999611 (rows=350, K=3/3); task band outside
+info: dsv41: moe prefill fp8 self-check ok: max_rel=1.656e-3 rms_rel=2.826e-2 cos=0.999669 (rows=350, K=3/3); task band outside
+info: dsv41: moe prefill fp8 self-check ok: max_rel=1.407e-3 rms_rel=2.800e-2 cos=0.999611 (rows=350, K=3/3); task band outside
+info: dsv41: moe prefill fp8 self-check ok: max_rel=1.656e-3 rms_rel=2.826e-2 cos=0.999669 (rows=350, K=3/3); task band outside

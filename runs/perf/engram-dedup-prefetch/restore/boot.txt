@@ -1,0 +1,8 @@
+== image ==
+dsv41-1017-exl3-tf tensorfold-dsv41:exl3-tp2-35c3eeadf58b f5331c179412
+== sha256 ==
+7afb273db02c3008a627ecb15cd0321b033b359405ce55f142bac4de20292bad  .env
+2da6768c9e19174fdd6ad0898812abef5598d31c69443313ae7ad500170c1f32  scripts/local.sh
+== env in containers (test switches must be absent) ==
+rank0: 1
+rank1: 1
