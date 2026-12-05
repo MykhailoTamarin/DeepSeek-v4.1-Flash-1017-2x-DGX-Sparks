@@ -1,0 +1,35 @@
+# preflight 2026-12-06T01:29:29+02:00
+HEAD 25de29e3b918bc56607dba7ea04c7240e236753a perf/moe-fp8-tuning
+7afb273db02c3008a627ecb15cd0321b033b359405ce55f142bac4de20292bad  .env
+2da6768c9e19174fdd6ad0898812abef5598d31c69443313ae7ad500170c1f32  scripts/local.sh
+== live image ==
+dsv41-1017-exl3-tf tensorfold-dsv41:exl3-tp2-35c3eeadf58b Up About an hour
+nodeexporter prom/node-exporter:v1.3.1 Up 9 hours
+dcgm-exporter nvcr.io/nvidia/k8s/dcgm-exporter:4.2.3-4.1.3-ubuntu22.04 Up 9 hours
+== .env keys ==
+MAX_TOKENS=65536
+CONTEXT=1048576
+POOL=2236416
+PARALLEL=4
+TF_DS_MOE_PREFILL_FP8=1
+KV_SHARD=0
+SPILL_GIB=64
+DISPLAY_KV_MIB=1920
+== clocks ==
+2190 MHz, [N/A]
+2177 MHz, [N/A]
+== head free/df ==
+               total        used        free      shared  buff/cache   available
+Mem:           121Gi       112Gi       2.7Gi       243Mi       8.3Gi       9.7Gi
+/dev/nvme0n1p2  3.7T  934G  2.6T  27% /
+== worker free/df ==
+               total        used        free      shared  buff/cache   available
+Mem:           121Gi       110Gi       5.5Gi       243Mi       7.1Gi        10Gi
+/dev/nvme0n1p2  916G  620G  250G  72% /
+== spill namespaces ==
+/home/administrator/.cache/dsv41-tensorfold-spill/native-spill-c645c99e217b8947
+/home/administrator/.cache/dsv41-tensorfold-spill/native-spill-63226ba2e30376f9
+/home/administrator/.cache/dsv41-tensorfold-spill/native-spill-245a1c899d7c0ffe
+/home/administrator/.cache/dsv41-tensorfold-spill/native-spill-566e0408068d2ffc
+== health ==
+{"status": "ok", "model": "deepseek-v4.1-flash", "model_ids": ["deepseek-v4.1-flash"], "max_batch_size": 4, "warming": false, "prompt_tokens_total": 2127036, "cached_tokens_total": 1863680, "generatio

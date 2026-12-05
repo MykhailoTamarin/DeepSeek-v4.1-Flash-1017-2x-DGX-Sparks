@@ -121,3 +121,9 @@ their places (byte-exact, self-checked on the first two calls a layer, disarming
 next-chunk read-ahead alive across a pieced pass's scheduler calls instead of joining it at every `Lanes.prefillPart` return. It also
 repairs `0075`'s `decodeLaunches` test calls (nine of ten arguments, so dsv41's host test binary did not compile). The measurement is in
 `runs/perf/engram-dedup-prefetch/`; `LOCAL.md` §3.28 holds the verdict.
+
+`0077-moe-fp8-tuning.patch` (`TF_DS_MOE_FP8_TUNE=1`; unset = the `0075` path) is this kit's FP8 MoE tuning for
+`docs/perf/moe-fp8-tuning.md`: the fused gate+up kernel's cp.async pipeline depth per K. `kGuFp8Stages` becomes a template
+argument; `=1` selects a 4-stage K=2 (deeper pipeline at the same 2 CTAs/SM) and a 2-stage K=5 (36,880 B of smem instead of
+55,312, so a shared 5/5 expert gets 2 CTAs/SM instead of 1 — the 100 KiB/SM carveout). `k2` / `k5` select one arm. The FP8
+decode, scales, epilogue and first-call self-check are unchanged; the measurement is in `runs/perf/moe-fp8-tuning/`.

@@ -1,0 +1,225 @@
+diff --git a/zig/kernels/cuda/moe_prefill_fp8.cu b/zig/kernels/cuda/moe_prefill_fp8.cu
+index d6f00a2..85dbf19 100644
+--- a/zig/kernels/cuda/moe_prefill_fp8.cu
++++ b/zig/kernels/cuda/moe_prefill_fp8.cu
+@@ -166,13 +166,16 @@ tf_moe_fp8_compare(const float* __restrict__ a, const float* __restrict__ b, lon
+ 
+ // ------------------------------------------------------------------------------------ instantiations
+ // The engine launches these by these exact mangled names (moe_prefill_fp8.zig).
+-#define GU_FP8(K) template __global__ void dsv41_tc::gu_kernel_fp8<K, true, true>( \
++#define GU_FP8_ST(K, S) template __global__ void dsv41_tc::gu_kernel_fp8<K, S, true, true>( \
+     const void*, int, int, int, Tables, const int*, const int4*, int*, void*, float*, float, \
+     uint8_t*, float*);
+-GU_FP8(2)
+-GU_FP8(3)
+-GU_FP8(4)
+-GU_FP8(5)
++GU_FP8_ST(2, 3)
++GU_FP8_ST(3, 3)
++GU_FP8_ST(4, 3)
++GU_FP8_ST(5, 3)
++// TF_DS_MOE_FP8_TUNE=1: K=2 4-stage (deeper pipeline, 2 CTAs/SM) and K=5 2-stage (2 CTAs/SM, was 1 at 3 stages).
++GU_FP8_ST(2, 4)
++GU_FP8_ST(5, 2)
+ 
+ #define DN_FP8(K) template __global__ void dsv41_tc::dn_kernel_fp8<K, false>( \
+     int, int, int, Tables, const int*, const half*, const int4*, int*, const uint8_t*, const float*, void*);
+diff --git a/zig/kernels/cuda/moe_prefill_fp8.cuh b/zig/kernels/cuda/moe_prefill_fp8.cuh
+index 5052ec3..6995daa 100644
+--- a/zig/kernels/cuda/moe_prefill_fp8.cuh
++++ b/zig/kernels/cuda/moe_prefill_fp8.cuh
+@@ -693,7 +693,7 @@ dn_kernel(int hidden, int inter, Tables tb, const int* __restrict__ token_sorted
+ constexpr int kMt1Fp8 = 64;                           // fused gate+up rows/unit, 2 CTAs/SM for all KG in {2, 3, 4}
+ constexpr int kMt2Fp8 = 128;                          // down rows/unit, 2 CTAs/SM for all KD in {2, 3, 4}
+ constexpr int kSlabItemsFp8 = 32;                     // 32 x 2 x 64 x 5120 = 20 MiB (< 24 MiB L2), 32 x 9 = 288 = 3 waves
+-constexpr int kGuFp8Stages = 3;
++constexpr int kGuFp8Stages = 3;                       // default; TF_DS_MOE_FP8_TUNE=1 selects 4 (K=2) / 2 (K=5)
+ constexpr int kGuFp8StageA = 2 * kMt1Fp8 * 64;        // 2 proj x 64 rows x 64 e4m3 B = 8 KiB
+ constexpr int kGuFp8A = kGuFp8Stages * kGuFp8StageA;  // 24 KiB
+ constexpr int kDnFp8Stages = 3;
+@@ -702,6 +702,10 @@ constexpr int kDnFp8A = kDnFp8Stages * kDnFp8StageA;  // 24 KiB
+ 
+ __host__ __device__ constexpr int gu_fp8_stage_b(int kg) { return 2 * 4 * 8 * 32 * kg; }
+ __host__ __device__ constexpr int gu_fp8_smem_bytes(int kg) { return kGuFp8A + kGuFp8Stages * gu_fp8_stage_b(kg) + 16; }
++// TF_DS_MOE_FP8_TUNE: a stage count chosen per K so the tuned 2-CTA/SM cases fit the 100 KiB/SM carveout.
++// K=2 goes 3 -> 4 stages (still 2 CTAs), K=5 goes 3 -> 2 stages (55,312 B at 3 stages is 1 CTA/SM).
++template <int STAGES>
++__host__ __device__ constexpr int gu_fp8_smem_bytes_st(int kg) { return STAGES * kGuFp8StageA + STAGES * gu_fp8_stage_b(kg) + 16; }
+ __host__ __device__ constexpr int dn_fp8_stage_b(int kd) { return 4 * 8 * 32 * kd; }
+ __host__ __device__ constexpr int dn_fp8_meta_off(int kd)
+ {
+@@ -718,6 +722,8 @@ __host__ __device__ constexpr int dn_fp8_smem_bytes(int kd, int kblocks)
+ static_assert(2 * (kMt1Fp8 / 2) * kCpitch * 4 <= kGuFp8A + kGuFp8Stages * gu_fp8_stage_b(2),
+               "fp8 gu half-epilogue must fit below s_unit");
+ static_assert(gu_fp8_smem_bytes(4) <= 50176, "sm_12x: 2 CTAs/SM fp8 gu smem budget");
++static_assert(gu_fp8_smem_bytes_st<4>(2) <= 50176, "sm_12x: tuned K=2 4-stage fp8 gu must fit 2 CTAs/SM");
++static_assert(gu_fp8_smem_bytes_st<2>(5) <= 50176, "sm_12x: tuned K=5 2-stage fp8 gu must fit 2 CTAs/SM");
+ static_assert(dn_fp8_smem_bytes(4, 9) <= 50176, "sm_12x: 2 CTAs/SM fp8 dn smem budget (inter=1152)");
+ 
+ // 64-byte FP8 half-k-block row tile (4 x 16B chunks), XOR-swizzled by (r >> 1) & 3 for conflict-free ldmatrix.
+@@ -832,8 +838,9 @@ __device__ __forceinline__ uint32_t had_hf_pre_fp8_fixed(half2 x01, half2 x23, h
+     return perm_a_16(v, lane);
+ }
+ 
+-// Fused gate+up 3-stage k64 FP8 unit (64 rows x 128 cols, zero per-kb rescale, 2 CTAs/SM for all KG in {2,3,4}).
+-template <int KG, bool A2_FP8>
++// Fused gate+up k64 FP8 unit (64 rows x 128 cols, zero per-kb rescale). STAGES is 3 by default; the tuned
++// instantiations use 4 (K=2, deeper pipeline at the same 2 CTAs/SM) and 2 (K=5, 2 CTAs/SM instead of 1).
++template <int KG, int STAGES, bool A2_FP8>
+ __device__ __forceinline__ void gu_unit_fp8(const uint8_t* __restrict__ x_rot_slot,
+                                             const float* __restrict__ x_scale_slot, int hidden, int inter, int slots,
+                                             const Tables& tb, void* __restrict__ a2, float* __restrict__ a2_scale,
+@@ -854,7 +861,7 @@ __device__ __forceinline__ void gu_unit_fp8(const uint8_t* __restrict__ x_rot_sl
+     const uint16_t* __restrict__ wg = tb.gate_trellis[e];
+     const uint16_t* __restrict__ wu = tb.up_trellis[e];
+     char* sA = smem;
+-    char* sB = smem + kGuFp8A;
++    char* sB = smem + STAGES * kGuFp8StageA;
+ 
+     auto load_ab = [&](int hk, int st) {
+         char* a_dst = sA + st * kGuFp8StageA;
+@@ -886,17 +893,18 @@ __device__ __forceinline__ void gu_unit_fp8(const uint8_t* __restrict__ x_rot_sl
+         cu[mb][1] = {};
+     }
+ 
+-    load_ab(0, 0);
+-    cp_async_fence();
+-    if (hkblocks > 1) load_ab(1, 1);
+-    cp_async_fence();
++    #pragma unroll
++    for (int p = 0; p < STAGES - 1; ++p) {
++        if (p < hkblocks) load_ab(p, p % STAGES);
++        cp_async_fence();
++    }
+ 
+     for (int hk = 0; hk < hkblocks; ++hk) {
+-        if (hk + 2 < hkblocks) load_ab(hk + 2, (hk + 2) % 3);
++        if (hk + STAGES - 1 < hkblocks) load_ab(hk + STAGES - 1, (hk + STAGES - 1) % STAGES);
+         cp_async_fence();
+-        cp_async_wait<2>();
++        cp_async_wait<STAGES - 1>();
+         __syncthreads();
+-        const int st = hk % 3;
++        const int st = hk % STAGES;
+         const char* ag = sA + st * kGuFp8StageA;
+         const char* au = ag + kMt1Fp8 * 64;
+         const char* bst = sB + st * kStageB;
+@@ -1000,7 +1008,7 @@ __device__ __forceinline__ void gu_unit_fp8(const uint8_t* __restrict__ x_rot_sl
+     __syncthreads();
+ }
+ 
+-template <int KG, bool BF16, bool A2_FP8>
++template <int KG, int STAGES, bool BF16, bool A2_FP8>
+ __global__ void __launch_bounds__(kThreads, 2)
+ gu_kernel_fp8(const void* __restrict__ x, int hidden, int inter, int slots, Tables tb,
+               const int* __restrict__ token_sorted, const int4* __restrict__ items, int* __restrict__ ctrl,
+@@ -1008,7 +1016,7 @@ gu_kernel_fp8(const void* __restrict__ x, int hidden, int inter, int slots, Tabl
+               uint8_t* __restrict__ x_rot, float* __restrict__ x_scale)
+ {
+     extern __shared__ __align__(16) char smem[];
+-    int* s_unit = reinterpret_cast<int*>(smem + kGuFp8A + kGuFp8Stages * gu_fp8_stage_b(KG));
++    int* s_unit = reinterpret_cast<int*>(smem + STAGES * kGuFp8StageA + STAGES * gu_fp8_stage_b(KG));
+     const int lane = threadIdx.x & 31;
+     const int warp = threadIdx.x >> 5;
+     const int kblocks = hidden / kKb;
+@@ -1105,7 +1113,7 @@ gu_kernel_fp8(const void* __restrict__ x, int hidden, int inter, int slots, Tabl
+             const int4 it = items[base + slot];
+             const uint8_t* x_slot = x_rot + (size_t) slot * 2 * kMt1Fp8 * hidden;
+             const float* sc_slot = x_scale + (size_t) slot * 2 * kMt1Fp8;
+-            gu_unit_fp8<KG, A2_FP8>(x_slot, sc_slot, hidden, inter, slots, tb, a2, a2_scale, limit, smem,
++            gu_unit_fp8<KG, STAGES, A2_FP8>(x_slot, sc_slot, hidden, inter, slots, tb, a2, a2_scale, limit, smem,
+                                     it.x, it.y, it.z, j * 128);
+         }
+         grid.sync();
+diff --git a/zig/src/families/dsv41/moe_prefill_fp8.zig b/zig/src/families/dsv41/moe_prefill_fp8.zig
+index 86edecd..bc4fb01 100644
+--- a/zig/src/families/dsv41/moe_prefill_fp8.zig
++++ b/zig/src/families/dsv41/moe_prefill_fp8.zig
+@@ -46,6 +46,17 @@ fn envU32(name: [:0]const u8, dflt: u32) u32 {
+     return std.fmt.parseInt(u32, std.mem.span(v), 10) catch dflt;
+ }
+ 
++/// TF_DS_MOE_FP8_TUNE: per-K gu pipeline depth. 1 (or all/both) = both arms, k2 = K=2 only, k5 = K=5 only;
++/// unset/0 = the 3-stage kernels of 0075 (the served path). Read once, in buildState.
++fn tuneMask() u8 {
++    const v = std.c.getenv("TF_DS_MOE_FP8_TUNE") orelse return 0;
++    const s = std.mem.span(v);
++    if (std.mem.eql(u8, s, "1") or std.mem.eql(u8, s, "all") or std.mem.eql(u8, s, "both")) return 3;
++    if (std.mem.eql(u8, s, "k2")) return 1;
++    if (std.mem.eql(u8, s, "k5")) return 2;
++    return 0;
++}
++
+ /// True unless TF_DS_MOE_PREFILL_FP8=0 (default on); read once per process.
+ pub fn enabled() bool {
+     const S = struct {
+@@ -105,6 +116,7 @@ const State = struct {
+     tables: cuda.Function,
+     compare: cuda.Function,
+     gu: [4]cuda.Function, // K = 2..5
++    gu_stages: [4]u8 = .{ 3, 3, 3, 3 },
+     dn: [4]cuda.Function,
+     sms: u32,
+     cap_rows: usize = 0,
+@@ -148,8 +160,8 @@ fn disarm(reason: []const u8) void {
+     armed_state = false;
+ }
+ 
+-fn smemGu(k: u8) u32 {
+-    return 3 * 2 * kMt1Fp8 * 64 + 3 * (2 * 4 * 8 * 32 * @as(u32, k)) + 16;
++fn smemGu(k: u8, stages: u8) u32 {
++    return @as(u32, stages) * 2 * kMt1Fp8 * 64 + @as(u32, stages) * (2 * 4 * 8 * 32 * @as(u32, k)) + 16;
+ }
+ 
+ fn smemDn(k: u8, kblocks: u32) u32 {
+@@ -170,8 +182,8 @@ fn buildState(d: *const cuda.Driver) !void {
+     var v: c_int = 0;
+     try d.check(d.api.cuDeviceGetAttribute(&v, .multiprocessor_count, 0), "cuDeviceGetAttribute");
+     const S = struct {
+-        fn guName(comptime k: u8) [:0]const u8 {
+-            return std.fmt.comptimePrint("_ZN8dsv41_tc13gu_kernel_fp8ILi{d}ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_", .{k});
++        fn guName(comptime k: u8, comptime stages: u8) [:0]const u8 {
++            return std.fmt.comptimePrint("_ZN8dsv41_tc13gu_kernel_fp8ILi{d}ELi{d}ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_", .{ k, stages });
+         }
+         fn dnName(comptime k: u8) [:0]const u8 {
+             return std.fmt.comptimePrint("_ZN8dsv41_tc13dn_kernel_fp8ILi{d}ELb0EEEviiiNS_6TablesEPKiPK6__halfPK4int4PiPKhPKfPv", .{k});
+@@ -183,11 +195,29 @@ fn buildState(d: *const cuda.Driver) !void {
+         .prep = try m.function("tf_moe_fp8_prep"),
+         .tables = try m.function("tf_moe_fp8_tables"),
+         .compare = try m.function("tf_moe_fp8_compare"),
+-        .gu = .{ try m.function(S.guName(2)), try m.function(S.guName(3)), try m.function(S.guName(4)), try m.function(S.guName(5)) },
++        .gu = .{ try m.function(S.guName(2, 3)), try m.function(S.guName(3, 3)), try m.function(S.guName(4, 3)), try m.function(S.guName(5, 3)) },
+         .dn = .{ try m.function(S.dnName(2)), try m.function(S.dnName(3)), try m.function(S.dnName(4)), try m.function(S.dnName(5)) },
+         .sms = @intCast(v),
+         .verify_left = envU32("TF_DS_MOE_PREFILL_FP8_VERIFY", default_verify),
+     };
++    const mask = tuneMask();
++    if (mask & 1 != 0) {
++        state.?.gu[0] = try m.function(S.guName(2, 4));
++        state.?.gu_stages[0] = 4;
++    }
++    if (mask & 2 != 0) {
++        state.?.gu[3] = try m.function(S.guName(5, 2));
++        state.?.gu_stages[3] = 2;
++    }
++    if (mask != 0) {
++        std.log.info("dsv41: moe fp8 tune={d}: K=2 stages={d} (smem {d} B), K=5 stages={d} (smem {d} B)", .{
++            mask,
++            state.?.gu_stages[0],
++            smemGu(2, state.?.gu_stages[0]),
++            state.?.gu_stages[3],
++            smemGu(5, state.?.gu_stages[3]),
++        });
++    }
+ }
+ 
+ fn freeBuffers(S: *State) void {
+@@ -251,7 +281,7 @@ const Tables = extern struct {
+ 
+ fn launchGu(S: *State, s: cuda.Stream, k: u8, x: u64, d: u32, i: u32, slots: u32, tb: Tables, tok: u64, items: u64, ctrl: u64, a2: u64, a2s: u64, limit: f32) !void {
+     const f = S.gu[k - 2];
+-    const smem = smemGu(k);
++    const smem = smemGu(k, S.gu_stages[k - 2]);
+     try f.setAttribute(.max_dynamic_shared_size_bytes, @intCast(smem));
+     const occ = try f.occupancy(kThreads, @intCast(smem));
+     const grid: u32 = @max(occ, 1) * S.sms;
