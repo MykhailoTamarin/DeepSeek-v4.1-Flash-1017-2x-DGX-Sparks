@@ -114,3 +114,10 @@ without writing.
 conversation's) is gone: the pin moved to `629c524`, whose `lanes.zig` does this itself (`placeSoft` leaves each kept extent room to grow, a
 conversation that shares a prefix copies the shared rows to a free extent, `9f82099`/`629c524`), and the patch no longer applies to it. A
 `TF_DS_CACHE_PLACEMENT` in your `scripts/local.sh` is ignored now.
+
+`0076-engram-dedup-prefetch.patch` (`TF_DS_ENGRAM_FAST=1`, or `_DEDUP` / `_PREFETCH` apart; unset is the reference path) is this kit's
+Engram experiment for `docs/perf/engram-dedup-prefetch.md`: dedup reads a prompt chunk's distinct Engram rows once and copies them to
+their places (byte-exact, self-checked on the first two calls a layer, disarming on a mismatch), and prefetch keeps the engine's own
+next-chunk read-ahead alive across a pieced pass's scheduler calls instead of joining it at every `Lanes.prefillPart` return. It also
+repairs `0075`'s `decodeLaunches` test calls (nine of ten arguments, so dsv41's host test binary did not compile). The measurement is in
+`runs/perf/engram-dedup-prefetch/`; `LOCAL.md` §3.28 holds the verdict.

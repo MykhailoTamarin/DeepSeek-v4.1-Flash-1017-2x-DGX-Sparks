@@ -1,0 +1,427 @@
+# dsv41: Engram prompt-read dedup + read-ahead across a pieced pass (TF_DS_ENGRAM_FAST / _DEDUP / _PREFETCH).
+# Engram is 21-23 % of prefill at 8K..128K (RANK1_PROFILE=2, image 35c3eeadf58b, LOCAL.md §3.27). The reference
+# reads a chunk's n*k row ids (4,096 x 12 = 49,152 a layer, 98,304 both) at the layer; dedup reads each distinct row
+# once and copies it to its places, and prefetch keeps the engine's existing next-chunk read-ahead (prompt's
+# engramReadAheadAll, spawned after the last Engram layer) alive across a pieced pass's scheduler calls instead of
+# joining it and re-reading the chunk at its first Engram layer (Lanes.prefillPart's defer joins every piece today).
+# TF_DS_ENGRAM_FAST=1 turns both on; _DEDUP / _PREFETCH one each; unset = the reference path, byte for byte (per-boot
+# env, both ranks; start.sh forwards TF_DS_*; not in .env/local.sh). Dedup keeps the AIO ring, O_DIRECT spans and the
+# on-disk format: it sorts the ids' indices, reads the distinct ids, and copies rows out in ids' order, so the bytes
+# are the reference gather's. On the first two calls a layer it also reads the ids the reference way and compares the
+# blocks (exact=1); a mismatch or read error disarms dedup for the process, and a read-ahead join over 5 s disarms
+# both. `dsv41: engram fast:` lines log the self-check and the join time (a join per 32 chunks).
+# Note: the Engram table is 384,006,168 rows a layer over 24 disjoint ~16M-id column ranges (num_engram_embeddings),
+# so a 4,096-token chunk's 49,152 ids hold ~7 duplicates (0.014 %): dedup is expected to be neutral here. The
+# prefetch half is the lever the A/B measures. Also fixes 0075's decodeLaunches test calls (the function gained
+# `places`; the test passed 9 of 10 arguments, so dsv41's host test binary did not compile).
+#
+diff --git a/zig/src/families/dsv41/engram_fast.zig b/zig/src/families/dsv41/engram_fast.zig
+new file mode 100644
+index 0000000..cc13247
+--- /dev/null
++++ b/zig/src/families/dsv41/engram_fast.zig
+@@ -0,0 +1,200 @@
++//! TF_DS_ENGRAM_FAST=1 (or _DEDUP / _PREFETCH apart): a prompt chunk's Engram reads without repeated rows.
++//!
++//! Dedup: a chunk's row ids are n * k per layer (n positions, k of the hash's columns on this rank); this hashes and
++//! sorts them, reads each distinct row once into a scratch block, and copies each id's row out to its own place — the
++//! same bytes, in the same order, as the reference gather. On the first calls it reads the ids the reference way as
++//! well and compares the two blocks byte for byte (a self-check); any mismatch, and any read error, disarms dedup for
++//! the rest of the process and the caller falls back to the reference path. The on-disk format, the AIO ring and the
++//! O_DIRECT spans are the reference's: only the set of ids submitted changes.
++//!
++//! Prefetch is the engine's own next-chunk read-ahead (prompt.engramReadAheadAll, spawned after a chunk's last Engram
++//! layer); TF_DS_ENGRAM_PREFETCH keeps it (and the prompt's ids) alive across a pieced pass's scheduler calls instead
++//! of joining it and re-reading the next chunk at its own first Engram layer. `mode` is where both switches are read.
++const std = @import("std");
++const engram_io = @import("engram_io.zig");
++const engram_aio = @import("engram_aio.zig");
++
++/// One of the switches: "1" turns it on; unset or anything else keeps the reference path.
++pub fn on(v: ?[]const u8) bool {
++    return std.mem.eql(u8, v orelse return false, "1");
++}
++
++pub const Mode = struct {
++    dedup: bool = false,
++    prefetch: bool = false,
++};
++
++/// TF_DS_ENGRAM_FAST turns both on; _DEDUP and _PREFETCH turn one on (FAST wins, either way).
++pub fn mode(fast: ?[]const u8, dedup: ?[]const u8, prefetch: ?[]const u8) Mode {
++    const all = on(fast);
++    return .{ .dedup = all or on(dedup), .prefetch = all or on(prefetch) };
++}
++
++pub const Stats = struct {
++    calls: u64 = 0,
++    ids: u64 = 0,
++    uniq: u64 = 0,
++    reads: u64 = 0, // reference reads made by the self-check
++    checks: u8 = 0,
++};
++
++/// The dedup gather's scratch, one per Engram layer slot: the ids' order (index sorted by id), the distinct ids, each
++/// id's distinct slot, and the distinct rows' bytes (the reference gather's byte layout).
++pub const Scratch = struct {
++    order: []u32,
++    uniq: []i64,
++    slot: []u32,
++    w: []u8,
++    s: []u8,
++    st: Stats = .{},
++
++    pub fn init(gpa: std.mem.Allocator, rows: usize, row_w: usize, row_s: usize) !Scratch {
++        const sc: Scratch = .{
++            .order = try gpa.alloc(u32, rows),
++            .uniq = try gpa.alloc(i64, rows),
++            .slot = try gpa.alloc(u32, rows),
++            .w = try gpa.alloc(u8, rows * row_w),
++            .s = try gpa.alloc(u8, rows * row_s),
++        };
++        return sc;
++    }
++};
++
++fn lessThan(ids: []const i64, a: u32, b: u32) bool {
++    return ids[a] < ids[b];
++}
++
++/// Rows `ids` of table `t` through the dedup path: each distinct id read once, then copied to every place it holds.
++/// The rows still land in out_w / out_s in `ids`' order, so the result is the reference gather's bytes. Returns false
++/// when the self-check found a difference (the caller disarms dedup); out_w / out_s then hold the reference bytes.
++pub fn gather(
++    ring: ?*engram_aio.Aio,
++    pool: *engram_io.Pool,
++    t: engram_io.Table,
++    ids: []const i64,
++    out_w: []u8,
++    out_s: []u8,
++    sc: *Scratch,
++) !bool {
++    const m = ids.len;
++    const bw = m * t.row_w;
++    const bs = m * t.row_s;
++    if (sc.order.len < m or sc.uniq.len < m or sc.slot.len < m or sc.w.len < bw or sc.s.len < bs) return error.BadSize;
++    if (out_w.len < bw or out_s.len < bs) return error.BadSize;
++    for (sc.order[0..m], 0..) |*x, i| x.* = @intCast(i);
++    std.mem.sort(u32, sc.order[0..m], ids, lessThan);
++    var u: usize = 0;
++    for (sc.order[0..m]) |i| {
++        const id = ids[i];
++        if (u == 0 or sc.uniq[u - 1] != id) {
++            sc.uniq[u] = id;
++            u += 1;
++        }
++        sc.slot[i] = @intCast(u - 1);
++    }
++    try gatherPlain(ring, pool, t, sc.uniq[0..u], sc.w[0 .. u * t.row_w], sc.s[0 .. u * t.row_s]);
++    for (0..m) |i| {
++        const d = sc.slot[i];
++        @memcpy(out_w[i * t.row_w ..][0..t.row_w], sc.w[d * t.row_w ..][0..t.row_w]);
++        @memcpy(out_s[i * t.row_s ..][0..t.row_s], sc.s[d * t.row_s ..][0..t.row_s]);
++    }
++    sc.st.calls += 1;
++    sc.st.ids += m;
++    sc.st.uniq += u;
++    // the first calls read the ids the reference way too and compare: the bytes must be the same
++    if (sc.st.checks < 2) {
++        sc.st.checks += 1;
++        try gatherPlain(ring, pool, t, ids, sc.w[0..bw], sc.s[0..bs]);
++        sc.st.reads += m;
++        if (!std.mem.eql(u8, out_w[0..bw], sc.w[0..bw]) or !std.mem.eql(u8, out_s[0..bs], sc.s[0..bs])) {
++            @memcpy(out_w[0..bw], sc.w[0..bw]);
++            @memcpy(out_s[0..bs], sc.s[0..bs]);
++            return false;
++        }
++        std.log.info("dsv41: engram fast: dedup self-check ok (ids {d}, unique {d}, bytes {d}, exact=1)", .{ m, u, bw });
++    }
++    return true;
++}
++
++/// The reference read of `ids` (the AIO ring when the rank has one, else the pool), rows in `ids`' order.
++pub fn gatherPlain(ring: ?*engram_aio.Aio, pool: *engram_io.Pool, t: engram_io.Table, ids: []const i64, out_w: []u8, out_s: []u8) !void {
++    if (ring) |aio| {
++        // prompt.aioGather's loop: batches of a quarter of the ring's slots, all submitted, then waited for in order
++        const per = @max(aio.slots / 4, 1);
++        var batch: [64]u64 = undefined;
++        var nb: usize = 0;
++        var at: usize = 0;
++        errdefer for (batch[0..nb]) |id| aio.wait(id) catch {};
++        while (at < ids.len) : (at += per) {
++            const n = @min(per, ids.len - at);
++            if (nb == batch.len) return error.TooManyRows;
++            batch[nb] = try aio.start(t, ids[at..][0..n], out_w[at * t.row_w ..][0 .. n * t.row_w], out_s[at * t.row_s ..][0 .. n * t.row_s]);
++            nb += 1;
++        }
++        for (batch[0..nb], 0..) |id, i| {
++            aio.wait(id) catch |err| {
++                for (batch[i + 1 .. nb]) |rest| aio.wait(rest) catch {};
++                nb = 0;
++                return err;
++            };
++        }
++        nb = 0;
++        return;
++    }
++    try pool.gather(t, ids, out_w, out_s);
++}
++
++test "the switch is 1 and nothing else" {    try std.testing.expect(on("1"));
++    for ([_]?[]const u8{ null, "", "0", "true", " 1", "1 " }) |v| try std.testing.expect(!on(v));
++    try std.testing.expectEqual(Mode{ .dedup = true, .prefetch = true }, mode("1", null, null));
++    try std.testing.expectEqual(Mode{ .dedup = true, .prefetch = false }, mode(null, "1", null));
++    try std.testing.expectEqual(Mode{ .dedup = false, .prefetch = true }, mode(null, null, "1"));
++    try std.testing.expectEqual(Mode{ .dedup = true, .prefetch = true }, mode("1", "0", "0"));
++    try std.testing.expectEqual(Mode{}, mode(null, null, null));
++}
++
++test "dedup: each distinct row read once, the bytes the pool's, self-checked" {
++    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
++    const a = std.testing.allocator;
++    const io = std.testing.io;
++    var tmp = std.testing.tmpDir(.{ .iterate = true });
++    defer tmp.cleanup();
++    // a [300, 100] weight table and its [300, 3] scales, rows straddling block boundaries (engram_aio's fixture)
++    const rows = 300;
++    var json_buf: [256]u8 = undefined;
++    const json = try std.fmt.bufPrint(&json_buf, "{{\"layers.1.engram.embed.weight\":{{\"dtype\":\"U8\",\"shape\":[{d},100],\"data_offsets\":[0,{d}]}},\"layers.1.engram.embed.scale\":{{\"dtype\":\"U8\",\"shape\":[{d},3],\"data_offsets\":[{d},{d}]}}}}", .{ rows, rows * 100, rows, rows * 100, rows * 103 });
++    var file: std.ArrayList(u8) = .empty;
++    defer file.deinit(a);
++    var len: [8]u8 = undefined;
++    std.mem.writeInt(u64, &len, json.len, .little);
++    try file.appendSlice(a, &len);
++    try file.appendSlice(a, json);
++    for (0..rows * 103) |i| try file.append(a, @intCast((i * 7 + 3) % 251));
++    try tmp.dir.writeFile(io, .{ .sub_path = "engram.safetensors", .data = file.items });
++    const dir = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &tmp.sub_path });
++    defer a.free(dir);
++    var t = try engram_io.Tables.open(a, io, dir);
++    defer t.close();
++    const tab = t.layers.get(1).?;
++    const pool = try engram_io.Pool.init(a, io, 2);
++    defer pool.deinit(a);
++    // repeated ids, out of order: 7 read once for three places, 12 twice, 299 and 0 once each
++    const ids = [_]i64{ 7, 7, 12, 7, 299, 0, 12 };
++    var want_w: [ids.len * 100]u8 = undefined;
++    var want_s: [ids.len * 3]u8 = undefined;
++    try pool.gather(tab, &ids, &want_w, &want_s);
++    var sc = try Scratch.init(a, ids.len, 100, 3);
++    defer a.free(sc.order);
++    defer a.free(sc.uniq);
++    defer a.free(sc.slot);
++    defer a.free(sc.w);
++    defer a.free(sc.s);
++    var got_w: [ids.len * 100]u8 = @splat(0);
++    var got_s: [ids.len * 3]u8 = @splat(0);
++    try std.testing.expect(try gather(null, pool, tab, &ids, &got_w, &got_s, &sc));
++    try std.testing.expectEqualSlices(u8, &want_w, &got_w);
++    try std.testing.expectEqualSlices(u8, &want_s, &got_s);
++    try std.testing.expectEqual(@as(u64, 4), sc.st.uniq);
++    try std.testing.expectEqual(@as(u64, 1), sc.st.checks); // the first call self-checks
++    try std.testing.expectEqual(@as(u64, ids.len), sc.st.reads); // ... with the reference read of every id
++}
+diff --git a/zig/src/families/dsv41/exl3_experts.zig b/zig/src/families/dsv41/exl3_experts.zig
+index c226752..646f82e 100644
+--- a/zig/src/families/dsv41/exl3_experts.zig
++++ b/zig/src/families/dsv41/exl3_experts.zig
+@@ -521,19 +521,19 @@ test "a TP2 DeepSeek-V4.1 rank's decode scratch and windows" {
+ test "a decode window under the scratch's rows, up to the kernel's member list" {
+     const ex: weights.Experts = .{ .trellis = 0, .gate_ptr = 0, .up_ptr = 0, .down_ptr = 0, .gate_k2 = 0, .up_k2 = 0, .down_k2 = 0, .suh_g = 0, .suh_u = 0, .svh_g = 0, .svh_u = 0, .suh_d = 0, .svh_d = 0, .count = 385, .dims = 5120, .width = 1152, .down_k = 1152, .down_n = 5120, .k2_gu = .{ 6, 10 }, .k2_d = .{ 6, 10 } };
+     var sc: DecodeScratch = .{ .rows = 100, .slots = 7, .xg = 0, .xu = 0, .xd = 0, .z = 0, .y = 0, .cnt_gu = 0, .cnt_d = 0, .epoch = 0, .ready = 0, .ready_cnt = 0, .ids = 0, .count = 0, .members = 0 };
+-    for ([_]usize{ 0, 100, 101, 128 }) |r| try std.testing.expectError(error.NotADecodeWindow, decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, r, 10));
++    for ([_]usize{ 0, 100, 101, 128 }) |r| try std.testing.expectError(error.NotADecodeWindow, decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, r, 10, null));
+     for ([_]usize{ 1, 63, 64, 99 }) |r| {
+-        const ls = try decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, r, 10);
++        const ls = try decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, r, 10, null);
+         // a place's member tiles: gate / up's z holds 2 * splits * tiles, down's tiles
+         try std.testing.expectEqual(@as(u32, @intCast(2 * 4 * ((r + 15) / 16))), ls[1].cfg.grid.z);
+         try std.testing.expectEqual(@as(u32, @intCast((r + 15) / 16)), ls[2].cfg.grid.z);
+     }
+     // 127 rows: eight member tiles, the most the scratch of 128 rows serves
+     sc.rows = 128;
+-    const wide = try decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, 127, 10);
++    const wide = try decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, 127, 10, null);
+     try std.testing.expectEqual(@as(u32, 64), wide[1].cfg.grid.z);
+     try std.testing.expectEqual(@as(u32, 8), wide[2].cfg.grid.z);
+-    try std.testing.expectError(error.NotADecodeWindow, decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, 128, 10));
++    try std.testing.expectError(error.NotADecodeWindow, decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, 128, 10, null));
+     // the kernel takes no more than 128 member rows whatever the scratch holds
+     sc.rows = 200;
+     try std.testing.expect(!isWindow(sc, 129));
+diff --git a/zig/src/families/dsv41/lanes.zig b/zig/src/families/dsv41/lanes.zig
+index e8ee6a3..2302b38 100644
+--- a/zig/src/families/dsv41/lanes.zig
++++ b/zig/src/families/dsv41/lanes.zig
+@@ -889,9 +889,13 @@ pub const Lanes = struct {
+         const seq = self.seqs[f.slot].items;
+         m.fill_seq = seq;
+         // a round may run before the next piece: the read-ahead done and the prompt's ids gone, as rank 1 does at its frame
++        // (TF_DS_ENGRAM_PREFETCH: while this pass continues, the next chunk's read-ahead is kept, and every path that can
++        // change the prompt still joins it: pauseAhead at a round, joinAhead at a cut-in, a resume, the pass's end)
+         defer {
+-            m.joinAhead();
+-            m.fill_seq = &.{};
++            if (!m.engram_prefetch or f.start >= f.len) {
++                m.joinAhead();
++                m.fill_seq = &.{};
++            }
+         }
+         var ran: usize = 0;
+         // past its chunks the pass runs on while nothing else waits (s.shares), so a pass alone runs as a whole one
+diff --git a/zig/src/families/dsv41/model.zig b/zig/src/families/dsv41/model.zig
+index 4cf49db..fbb56bb 100644
+--- a/zig/src/families/dsv41/model.zig
++++ b/zig/src/families/dsv41/model.zig
+@@ -223,6 +223,10 @@ pub const Model = struct {
+     next_rows: usize = chunk_rows,
+     // TF_DS_ENGRAM_LEAD=1: each Engram layer's prompt rows a chunk ahead on its own reader, in place of `ahead`
+     lead: engram_lead.Lead = .{},
++    // TF_DS_ENGRAM_PREFETCH=1: the next chunk's Engram read-ahead (m.ahead) survives a pieced pass's scheduler calls
++    engram_prefetch: bool = false,
++    engram_join_ms: u64 = 0, // its joins' host time at a chunk's first Engram layer (a profile of the prefetch)
++    engram_joins: u64 = 0,
+     view: prompt.Caches = undefined,
+     // the filling prompt's image spans and their rows (setImages; cleared by fillBegin)
+     spans: std.ArrayList(prompt.Span) = .empty,
+@@ -301,6 +305,9 @@ pub const Model = struct {
+         m.fill_seq = &.{};
+         m.ahead = null;
+         m.lead = .{};
++        m.engram_prefetch = false;
++        m.engram_join_ms = 0;
++        m.engram_joins = 0;
+         m.rdma_mod = null;
+         m.ring = null;
+         m.graphs = null;
+@@ -503,6 +510,11 @@ pub const Model = struct {
+             m.tables = try engram_io.Tables.open(gpa, io, edir);
+             m.epool = try engram_io.Pool.init(gpa, io, 64);
+             m.eh = try prompt.EngramHost.init(a, c, engram.Hasher.init(c.*, map, mult), &m.tables.?, m.epool.?, sp.rank, sp.world, chunk_rows);
++            // TF_DS_ENGRAM_PREFETCH=1 (engram_fast.zig): keep the read-ahead across a pieced pass's calls (each rank its own)
++            if (m.eh.?.fast_prefetch) {
++                m.engram_prefetch = true;
++                std.log.info("dsv41: engram fast (rank {d}): dedup {s}, prefetch on", .{ o.rank, if (m.eh.?.fast_dedup) "on" else "off" });
++            } else if (m.eh.?.fast_dedup) std.log.info("dsv41: engram fast (rank {d}): dedup on, prefetch off", .{o.rank});
+             if (o.engram_aio) {
+                 // a round's reads, 2 x 12 x its rows at most: 1,024 slots for each 16 rows of the round-row setting
+                 m.aio = try engram_aio.Aio.init(gpa, io, 1024 * ((o.round_rows + 15) / 16));
+@@ -1451,8 +1463,20 @@ pub const Model = struct {
+             if (e.w.layers[li].engram_wkv != null) {
+                 const eh = if (m.eh) |*x| x else return error.NoEngramTables;
+                 if (rs.ahead) |th| {
++                    const t0 = m.now();
+                     th.join();
+                     rs.ahead = null;
++                    // TF_DS_ENGRAM_FAST: how long a chunk's first Engram layer waits for its rows (the prefetch's
++                    // direct read-out: small when the next chunk's read-ahead survives the pieces). A join that hangs
++                    // (over 5 s) with prefetch on disarms the fast path for the process, as a dedup self-check does
++                    const ms = (m.now() - t0) / std.time.ns_per_ms;
++                    m.engram_join_ms += ms;
++                    m.engram_joins += 1;
++                    if (m.engram_prefetch and ms > 5000) {
++                        m.engram_prefetch = false;
++                        eh.fast_dedup = false;
++                        std.log.warn("dsv41: engram fast: DISARMED (read-ahead join {d} ms)", .{ms});
++                    } else if (m.engram_joins % 32 == 0) std.log.info("dsv41: engram fast: {d} read-ahead joins, {d} ms total ({d} ms this chunk, prefetch {s})", .{ m.engram_joins, m.engram_join_ms, ms, if (m.engram_prefetch) "on" else "off" });
+                 }
+                 if (eh.ahead_err) |err| return err;
+                 const j = std.mem.indexOfScalar(u16, c.engram_layers.slice(), @intCast(li)).?;
+diff --git a/zig/src/families/dsv41/prompt.zig b/zig/src/families/dsv41/prompt.zig
+index 9455b11..c532fd0 100644
+--- a/zig/src/families/dsv41/prompt.zig
++++ b/zig/src/families/dsv41/prompt.zig
+@@ -28,6 +28,7 @@ const cublas = @import("cublas.zig");
+ const comm = @import("comm.zig");
+ const engram = @import("engram.zig");
+ const engram_io = @import("engram_io.zig");
++const engram_fast = @import("engram_fast.zig");
+ const engram_aio = @import("engram_aio.zig");
+ const exact = @import("exact.zig");
+ const tri_index = @import("tri_index.zig");
+@@ -1561,6 +1562,11 @@ pub const EngramHost = struct {
+     lead_ready: [2]bool = .{ false, false },
+     lead_err: [2]?anyerror = .{ null, null },
+     lead_late: u64 = 0, // reads that started at their own chunk, with no lead
++    // TF_DS_ENGRAM_DEDUP (engram_fast.zig): a chunk's distinct rows read once and copied out to their places; the
++    // scratch is one block a layer slot, and any self-check mismatch or read error turns it off for the process
++    fast_dedup: bool = false,
++    dedup: [2]?engram_fast.Scratch = .{ null, null },
++    fast_prefetch: bool = false, // TF_DS_ENGRAM_PREFETCH: Model.engram_prefetch, reported here at the init's one read of the env
+     // a profile's prompt Engram split (ns summed, the stream synchronized at each cut): the rows ready on the host,
+     // their upload, the projection, the quarters' exchange, the sum and gate
+     p_rows: u64 = 0,
+@@ -1596,11 +1602,21 @@ pub const EngramHost = struct {
+             ar[j] = try gpa.alloc(u16, cap * k * tj.row_w);
+             af[j] = try gpa.alloc(i64, cap * k);
+         }
++        // TF_DS_ENGRAM_FAST/_DEDUP/_PREFETCH (engram_fast.zig), read on each rank as TF_DS_ENGRAM_LEAD is: per-boot env
++        const fm = engram_fast.mode(envOf("TF_DS_ENGRAM_FAST"), envOf("TF_DS_ENGRAM_DEDUP"), envOf("TF_DS_ENGRAM_PREFETCH"));
++        var dd: [2]?engram_fast.Scratch = .{ null, null };
++        if (fm.dedup) for (0..@min(2, c.engram_layers.slice().len)) |j| {
++            const tj = tables.layers.get(@intCast(c.engram_layers.slice()[j])) orelse return error.MissingEngramTable;
++            dd[j] = try engram_fast.Scratch.init(gpa, cap * k, tj.row_w, tj.row_s);
++        };
+         return .{
+             .ahead_w = aw,
+             .ahead_s = as,
+             .ahead_rows = ar,
+             .ahead_flat = af,
++            .fast_dedup = fm.dedup,
++            .dedup = dd,
++            .fast_prefetch = fm.prefetch,
+             .hasher = hasher,
+             .tables = tables,
+             .pool = pool,
+@@ -1623,8 +1639,30 @@ pub const EngramHost = struct {
+     }
+ };
+ 
+-/// A prompt chunk's Engram layer j rows ahead of its layer, on a thread of the caller's while the GPU runs the layers
+-/// before it: the n-grams hashed (j 0: every layer's at once), the rows read and decoded into ahead_rows[j], exactly
++/// The engine's env, as TF_DS_ENGRAM_LEAD reads it (std.c.getenv; unset is null).
++fn envOf(name: [:0]const u8) ?[]const u8 {
++    return std.mem.span(std.c.getenv(name) orelse return null);
++}
++
++/// A chunk's rows of Engram layer slot l: the dedup path when it is on (engram_fast.gather, the self-check on the first
++/// calls), else the reference read — the AIO ring when the rank has one, the pool otherwise.
++fn chunkGather(eh: *EngramHost, l: usize, ring: ?*engram_aio.Aio, t: engram_io.Table, ids: []const i64, out_w: []u8, out_s: []u8) !void {
++    if (eh.fast_dedup and l < 2) if (eh.dedup[l]) |*sc| {
++        if (engram_fast.gather(ring, eh.pool, t, ids, out_w, out_s, sc)) |done| {
++            if (done) return;
++            // the self-check's reads already put the reference bytes in place; dedup is off for the process
++            eh.fast_dedup = false;
++            std.log.warn("dsv41: engram fast: DEDUP DISARMED (self-check mismatch, layer slot {d})", .{l});
++            return;
++        } else |err| {
++            eh.fast_dedup = false;
++            std.log.warn("dsv41: engram fast: DEDUP DISARMED (layer slot {d}: {s})", .{ l, @errorName(err) });
++        }
++    };
++    if (ring) |aio| try aioGather(aio, t, ids, out_w, out_s) else try eh.pool.gather(t, ids, out_w, out_s);
++}
++
++/// A prompt chunk's Engram layer j rows ahead of its layer, on a thread of the caller's while the GPU runs the layers/// before it: the n-grams hashed (j 0: every layer's at once), the rows read and decoded into ahead_rows[j], exactly
+ /// as engramApply would at the layer. Errors land in ahead_err.
+ pub fn engramReadAhead(eh: *EngramHost, c: *const Config, seq: []const i32, start: usize, n: usize, j: usize) void {
+     engramAhead1(eh, c, seq, start, n, j) catch |err| {
+@@ -1657,7 +1695,7 @@ fn engramAhead1(eh: *EngramHost, c: *const Config, seq: []const i32, start: usiz
+     }
+     const m = n * k;
+     // by AIO on the prompt's ring when it is open (the main thread reads by it only after joining this one)
+-    if (eh.paio) |aio| try aioGather(aio, t, eh.ahead_flat[j][0..m], eh.ahead_w[j][0 .. m * t.row_w], eh.ahead_s[j][0 .. m * t.row_s]) else try eh.pool.gather(t, eh.ahead_flat[j][0..m], eh.ahead_w[j][0 .. m * t.row_w], eh.ahead_s[j][0 .. m * t.row_s]);
++    try chunkGather(eh, j, eh.paio, t, eh.ahead_flat[j][0..m], eh.ahead_w[j][0 .. m * t.row_w], eh.ahead_s[j][0 .. m * t.row_s]);
+     engram.decodeRows(eh.ahead_w[j][0 .. m * t.row_w], eh.ahead_s[j][0 .. m * t.row_s], eh.ahead_rows[j][0 .. m * t.row_w], m, t.row_w, t.row_s, 8);
+     eh.ahead_ready[j] = true;
+ }
+@@ -1698,8 +1736,7 @@ pub fn engramRows(eh: *EngramHost, l: usize, t: engram_io.Table, seq: []const i3
+     }
+     // (TF_DS_ENGRAM_LEAD: on this layer's ring, its reader joined; the other layer's may be reading on its own)
+     const ring = if (lead) eh.lead_ring[l] else eh.paio;
+-    const read = if (ring) |aio| aioGather(aio, t, eh.flat[0..m], eh.w[0 .. m * t.row_w], eh.s[0 .. m * t.row_s]) else eh.pool.gather(t, eh.flat[0..m], eh.w[0 .. m * t.row_w], eh.s[0 .. m * t.row_s]);
+-    read catch |err| return rankFault(err);
++    chunkGather(eh, l, ring, t, eh.flat[0..m], eh.w[0 .. m * t.row_w], eh.s[0 .. m * t.row_s]) catch |err| return rankFault(err);
+     engram.decodeRows(eh.w[0 .. m * t.row_w], eh.s[0 .. m * t.row_s], eh.rows[0 .. m * t.row_w], m, t.row_w, t.row_s, 8); // the rows on 8 threads
+     return eh.rows[0 .. m * t.row_w];
+ }
