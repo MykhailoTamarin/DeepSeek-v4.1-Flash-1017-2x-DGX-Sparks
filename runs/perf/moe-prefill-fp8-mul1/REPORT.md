@@ -11,12 +11,12 @@ the quality gate is `validate`/`toolcheck`/`needle`, which pass.
 | | |
 |---|---|
 | Branch | `perf/moe-prefill-fp8-mul1` @ `bc0d3eb` (base `origin/develop` `4aee5eb`) |
-| Integration commit | `0076-moe-prefill-fp8.patch` (engine: `moe_prefill_fp8.cu/.cuh`, `exl3/*.cuh`, `moe_prefill_fp8.zig`, `exl3_experts.prompt` hook, `build/cuda.zig`+`kernels.zig`) |
+| Integration commit | `5db7524` on `perf/moe-prefill-fp8-mul1` (engine: `0076-moe-prefill-fp8.patch` — `moe_prefill_fp8.cu/.cuh`, `exl3/*.cuh`, `moe_prefill_fp8.zig`, `exl3_experts.prompt` hook, `build/cuda.zig`+`kernels.zig`) |
 | Image built from the branch | `tensorfold-dsv41:exl3-tp2-ac71470c9512` (66 engine patches = 65 + `0076`) |
 | Config | `CONTEXT 1048576 · POOL 2236416 · PARALLEL 4 · MAX_TOKENS 65536 · SPILL_GIB 64`; `.env` `03ba0caf…`, `local.sh` `2da6768c…` (unchanged) |
 | Switch | `TF_DS_MOE_PREFILL_FP8=1` (default off); `_VERIFY` default 2, `_PROFILE=1`, `_DEBUG=1` optional |
 | Image ON confirmation | `ac71470c9512` + `TF_DS_MOE_PREFILL_FP8=1`: 8K 2611.9 tok/s, 64K 2963.4 tok/s (1 rep, fresh salt), self-check ok, arena 2940, KV 1901/0; boot 29.7 s loaded |
-| Restore | `develop`, image `5f093eacf193`, serve up, `.env`/`local.sh` unchanged |
+| Restore | `develop` @ `4aee5eb`, image `5f093eacf193`, boot 29.0 s loaded, KV 1901/0, pool 2236416, `the ranks agreed`, toolcheck OK, smoke `OK`, FP8 env absent, `.env`/`local.sh` sha unchanged (`03ba0caf…`/`2da6768c…`), no test branch checked out |
 
 ## Host compile (branch reference, mul1)
 
