@@ -1,0 +1,279 @@
+[start.sh] Spill tier: 64 GiB a Spark, floor 50 GiB, quota 0 GiB; rank 0 /home/administrator/.cache/dsv41-tensorfold-spill, rank 1 /home/administrator/.cache/dsv41-tensorfold-spill
+[start.sh] Display KV: 1920 MiB on /dev/dri/card0 here, /dev/dri/card0 on administrator@10.100.96.2
+
+
+  Mia's TensorFold Start Script
+  Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw · 2 x DGX Spark · 4 at once · 1048576-token window · pool 2236416 · spill 64 GiB · EXL3 2.9 bpw · port 8888
+
+[1/5] Setup: image, checkpoint, Engram's tables, weight files and kit; the worker's NFS volume and disk
+[start.sh] Setup is needed and a server is running: stopping it first (the build needs the memory)
+[stop.sh] Stopping dsv41-1017-exl3-tf on both Sparks (up to 90s)
+[stop.sh] Stopped and removed rank 0 here; its log: /home/administrator/.cache/dsv41-tensorfold/logs/20261205-184728-rank0.log.gz
+[stop.sh] Stopped and removed rank 1 on administrator@10.100.96.2; its log there: /home/administrator/.cache/dsv41-tensorfold/logs/20261205-184729-rank1.log.gz
+[stop.sh] Stopped and removed dsv41-1017-exl3-tf on both Sparks; its GPU memory is free again
+[start.sh] Not ready yet: running scripts/prepare.sh (the first time this builds the image, downloads ~400 GB and writes two ~106 GB weight files)
+[prepare.sh] Preflight checks on both Sparks
+[prepare.sh] Rail roceP2p1s0f1 <-> roceP2p1s0f1: 10.100.97.1 <-> 10.100.97.2 reaches the peer (MTU 1500): used
+[prepare.sh] Link: this node 10.100.96.1 (enp1s0f1np1, RoCE rocep1s0f1,roceP2p1s0f1) <-> administrator@10.100.96.2 10.100.96.2 (enp1s0f1np1, RoCE rocep1s0f1,roceP2p1s0f1); NFS from 10.100.96.1
+[prepare.sh] Pulling the prebuilt image ghcr.io/miaai-lab/deepseek-v4.1-flash-1017-2x-dgx-sparks-tensorfold:exl3-tp2-ac71470c9512 if there is one (PULL=0 builds instead)
+[prepare.sh] No prebuilt image for these pins (ghcr.io/miaai-lab/deepseek-v4.1-flash-1017-2x-dgx-sparks-tensorfold:exl3-tp2-ac71470c9512): building it locally
+[prepare.sh] Building tensorfold-dsv41:exl3-tp2-ac71470c9512 (TensorFold fbbc97132cd0 + inputs' tools 59402086381a, 66 engine + 2 inputs patches, Zig 0.17.0; two Zig builds, ~6 min on a Spark)
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 5.54kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for nvcr.io/nvidia/pytorch:26.07-py3
+#2 DONE 0.0s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 2B done
+#3 DONE 0.0s
+
+#4 [ 1/12] FROM nvcr.io/nvidia/pytorch:26.07-py3
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 4.43MB 0.0s done
+#5 DONE 0.1s
+
+#6 [ 3/12] RUN ok=0;     for base in https://zig.linus.dev/zig "https://ziglang.org/download/0.17.0"; do       url="${base%/}/zig-aarch64-linux-0.17.0.tar.xz"; echo "zig: trying ${url}";       if curl --connect-timeout 20 --max-time 300 --retry 3 --retry-delay 5 --retry-max-time 600 -fsSL -o /tmp/zig.tar.xz "${url}" &&          echo "9e8d11661d4ae3bd57702a3832781e23ad151dde5798e16a5ccd503f65234ff8  /tmp/zig.tar.xz" | sha256sum -c -; then ok=1; break; fi;       rm -f /tmp/zig.tar.xz;     done;     [ "$ok" = 1 ] || { echo "zig 0.17.0: no source served the pinned sha256" >&2; exit 1; };     mkdir -p /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1 && rm /tmp/zig.tar.xz &&     /opt/zig/zig version
+#6 CACHED
+
+#7 [ 2/12] RUN python3 -m pip install --no-cache-dir safetensors
+#7 CACHED
+
+#8 [ 4/12] RUN git init -q /tensorfold && cd /tensorfold && git remote add origin "https://github.com/bertholomus/TensorFold.git" &&     git fetch -q --depth 1 origin "fbbc97132cd004237d9887b8d3185896efaedc5c" && git checkout -q --detach FETCH_HEAD &&     test "$(git rev-parse HEAD)" = "fbbc97132cd004237d9887b8d3185896efaedc5c"
+#8 CACHED
+
+#9 [ 5/12] COPY zig/patches /opt/tf-patches
+#9 DONE 0.1s
+
+#10 [ 6/12] RUN cd /tensorfold &&     for p in /opt/tf-patches/*.patch; do [ -e "$p" ] || continue; echo "applying $p"; git apply --check "$p" && git apply "$p" || exit 1; done
+#10 0.198 applying /opt/tf-patches/0001-c7-indexer-split.patch
+#10 0.220 applying /opt/tf-patches/0004-call-gate.patch
+#10 0.225 applying /opt/tf-patches/0005-prefill-interleave.patch
+#10 0.228 applying /opt/tf-patches/0008-pool-window.patch
+#10 0.231 applying /opt/tf-patches/0010-rdma-idle-nap.patch
+#10 0.233 applying /opt/tf-patches/0011-cuda-budget-parked-pages.patch
+#10 0.237 applying /opt/tf-patches/0012-dsv41-base-fixes.patch
+#10 0.240 applying /opt/tf-patches/0013-core-spill-store.patch
+#10 0.244 applying /opt/tf-patches/0014-core-cache-tier.patch
+#10 0.249 applying /opt/tf-patches/0015-dsv41-kv-shard-attn.patch
+#10 0.256 applying /opt/tf-patches/0016-dsv41-spill-blocks.patch
+#10 0.262 applying /opt/tf-patches/0017-dsv41-kit-row-split.patch
+#10 0.267 applying /opt/tf-patches/0018-dsv41-kv-shard-lanes.patch
+#10 0.271 applying /opt/tf-patches/0019-dsv41-spill-kv-shard.patch
+#10 0.279 applying /opt/tf-patches/0020-dsv41-pair-broken.patch
+#10 0.286 applying /opt/tf-patches/0021-dsv41-spill-pictures.patch
+#10 0.293 applying /opt/tf-patches/0022-dsv41-kv-shard-ring.patch
+#10 0.297 applying /opt/tf-patches/0023-server-prepare-memory.patch
+#10 0.302 applying /opt/tf-patches/0024-mixed-pack.patch
+#10 0.304 applying /opt/tf-patches/0025-widen-bf16.patch
+#10 0.306 applying /opt/tf-patches/0026-plain-rows.patch
+#10 0.310 applying /opt/tf-patches/0027-tool-call-prose.patch
+#10 0.312 applying /opt/tf-patches/0028-plain-request-text.patch
+#10 0.316 applying /opt/tf-patches/0029-anthropic-budget-default.patch
+#10 0.317 applying /opt/tf-patches/0030-anthropic-context-management-lenient.patch
+#10 0.320 applying /opt/tf-patches/0031-anthropic-system-anywhere.patch
+#10 0.321 applying /opt/tf-patches/0032-stream-keepalive-ping.patch
+#10 0.323 applying /opt/tf-patches/0033-graph-cap.patch
+#10 0.326 applying /opt/tf-patches/0034-rebase-followups.patch
+#10 0.329 applying /opt/tf-patches/0035-engram-lead-failure-paths.patch
+#10 0.334 applying /opt/tf-patches/0036-metrics-cached-prompt-tokens.patch
+#10 0.336 applying /opt/tf-patches/0037-rendezvous-ports-early.patch
+#10 0.339 applying /opt/tf-patches/0038-aligned-index-views.patch
+#10 0.341 applying /opt/tf-patches/0039-display-kv.patch
+#10 0.343 applying /opt/tf-patches/0040-restore-room.patch
+#10 0.347 applying /opt/tf-patches/0041-service-between-pieces.patch
+#10 0.349 applying /opt/tf-patches/0042-kv-shard-pieces.patch
+#10 0.352 applying /opt/tf-patches/0043-picture-resume-skip.patch
+#10 0.355 applying /opt/tf-patches/0045-cut-in-tail.patch
+#10 0.359 applying /opt/tf-patches/0046-server-get-delete-body-discard.patch
+#10 0.361 applying /opt/tf-patches/0047-replayed-reasoning.patch
+#10 0.363 applying /opt/tf-patches/0048-stream-tool-calls.patch
+#10 0.366 applying /opt/tf-patches/0049-first-draft-depth.patch
+#10 0.368 applying /opt/tf-patches/0050-draft-calibration.patch
+#10 0.372 applying /opt/tf-patches/0051-prompt-rows.patch
+#10 0.375 applying /opt/tf-patches/0052-prefill-slice.patch
+#10 0.379 applying /opt/tf-patches/0053-expert-prune-cap.patch
+#10 0.384 applying /opt/tf-patches/0054-keyed-draft.patch
+#10 0.389 applying /opt/tf-patches/0055-device-draw.patch
+#10 0.395 applying /opt/tf-patches/0056-server-picture-prepare-scratch.patch
+#10 0.398 applying /opt/tf-patches/0057-drop-reasoning-history.patch
+#10 0.402 applying /opt/tf-patches/0058-responses-include-encrypted.patch
+#10 0.407 applying /opt/tf-patches/0059-lane-thread-binds-context.patch
+#10 0.411 applying /opt/tf-patches/0060-long-session-cache.patch
+#10 0.415 applying /opt/tf-patches/0064-dsml-opener-short-payload.patch
+#10 0.419 applying /opt/tf-patches/0065-dsml-value-holds-closer.patch
+#10 0.427 /opt/tf-patches/0065-dsml-value-holds-closer.patch:3454: new blank line at EOF.
+#10 0.427 +
+#10 0.431 warning: 1 line adds whitespace errors.
+#10 0.431 applying /opt/tf-patches/0066-load-prefetch.patch
+#10 0.433 applying /opt/tf-patches/0067-orphan-dsml-closer-diagnostic.patch
+#10 0.437 applying /opt/tf-patches/0068-rdma-proxy-cpus.patch
+#10 0.442 applying /opt/tf-patches/0070-restore-after-drop.patch
+#10 0.447 applying /opt/tf-patches/0071-durable-lookup-reasons.patch
+#10 0.450 applying /opt/tf-patches/0072-restore-after-drop-test.patch
+#10 0.452 applying /opt/tf-patches/0073-long-context-prefill.patch
+#10 0.459 applying /opt/tf-patches/0074-ladder-checkpoints.patch
+#10 0.462 applying /opt/tf-patches/0075-candidate-mask-bits.patch
+#10 0.464 applying /opt/tf-patches/0076-moe-prefill-fp8.patch
+#10 DONE 0.5s
+
+#11 [ 7/12] RUN cd /tensorfold && /opt/zig/zig build -Dnvcc=/usr/local/cuda/bin/nvcc -Dsm=121 -Doptimize=ReleaseFast       --prefix /opt/tensorfold -j"$(nproc)" install native &&     test -x /opt/tensorfold/native/bin/tensorfold-native && test -x /opt/tensorfold/bin/tf-dsv41-lanes &&     mkdir -p /opt/tensorfold/share/doc/tensorfold &&     for f in LICENSE NOTICE ATTRIBUTION.md THIRD_PARTY_NOTICES.md LICENSES; do       if [ -e "$f" ]; then cp -a "$f" /opt/tensorfold/share/doc/tensorfold/ || exit 1; fi; done &&     if [ -e tools/dsv41-zig/ATTRIBUTION.md ]; then cp -a tools/dsv41-zig/ATTRIBUTION.md /opt/tensorfold/share/doc/tensorfold/DSV41-ATTRIBUTION.md; fi &&     rm -rf /tensorfold /root/.cache/zig
+#11 59.67 native
+#11 59.67 +- install tensorfold-native
+#11 59.67    +- compile exe tensorfold-native safe native
+#11 59.67       +- run /usr/local/cuda/bin/nvcc (prefill_attention.fatbin) w
+#11 59.67 ./zig/kernels/cuda/prefill_attention.cu(18): warning #177-D: variable "tf_prefill_attention::SMEM_MAX" was declared but never referenced
+#11 59.67   constexpr int SMEM_MAX = 96 * 1024;
+#11 59.67                 ^
+#11 59.67 
+#11 59.67 Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+#11 59.67 
+#11 59.67 
+#11 62.00 native
+#11 62.00 +- install tensorfold-native
+#11 62.00    +- compile exe tensorfold-native safe native
+#11 62.00       +- run /usr/local/cuda/bin/nvcc (moe_prefill_fp8.fatbin) w
+#11 62.00 ./zig/kernels/cuda/exl3/util.cuh(12): warning #20012-D: __device__ annotation is ignored on a non-virtual function("half4") that is explicitly defaulted on its first declaration
+#11 62.00       __attribute__((device)) half4() = default;
+#11 62.00                      ^
+#11 62.00 
+#11 62.00 Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+#11 62.00 
+#11 62.00 ./zig/kernels/cuda/exl3/util.cuh(24): warning #20012-D: __device__ annotation is ignored on a non-virtual function("bfloat164") that is explicitly defaulted on its first declaration
+#11 62.00       __attribute__((device)) bfloat164() = default;
+#11 62.00                      ^
+#11 62.00 
+#11 62.00 ./zig/kernels/cuda/exl3/util.cuh(38): warning #20012-D: __device__ annotation is ignored on a non-virtual function("half8") that is explicitly defaulted on its first declaration
+#11 62.00        __attribute__((device)) half8() = default;
+#11 62.00                       ^
+#11 62.00 
+#11 62.00 
+#11 DONE 138.6s
+
+#12 [ 8/12] RUN git init -q /tf-inputs && cd /tf-inputs && git remote add origin "https://github.com/bertholomus/TensorFold.git" &&     git fetch -q --depth 1 origin "59402086381a42c74d53053443224eec2790b4c5" && git checkout -q --detach FETCH_HEAD &&     test "$(git rev-parse HEAD)" = "59402086381a42c74d53053443224eec2790b4c5"
+#12 DONE 2.1s
+
+#13 [ 9/12] COPY zig/patches-inputs /opt/tf-inputs-patches
+#13 DONE 0.1s
+
+#14 [10/12] RUN cd /tf-inputs &&     for p in /opt/tf-inputs-patches/*.patch; do [ -e "$p" ] || continue; echo "applying $p"; git apply --check "$p" && git apply "$p" || exit 1; done
+#14 0.193 applying /opt/tf-inputs-patches/0001-mixed-pack-rank-cache.patch
+#14 0.197 applying /opt/tf-inputs-patches/0002-widen-bf16.patch
+#14 DONE 0.2s
+
+#15 [11/12] RUN cd /tf-inputs && /opt/zig/zig build -Dnvcc=/usr/local/cuda/bin/nvcc -Dsm=121 -Doptimize=ReleaseFast       --prefix /opt/inputs -j"$(nproc)" install &&     test -x /opt/inputs/bin/tf-dsv41-rank-cache &&     cp /opt/inputs/bin/tf-dsv41-rank-cache /opt/tensorfold/bin/ &&     mkdir -p /opt/tensorfold/tools/inputs &&     cp tools/dsv41-zig/inputs/make_token_map.py tools/dsv41-zig/kit/make_rope.py tools/dsv41-zig/kit/make_bias_vl.py        /opt/tensorfold/tools/inputs/ &&     cp LICENSE /opt/tensorfold/share/doc/tensorfold/LICENSE-inputs-branch &&     rm -rf /tf-inputs /opt/inputs /root/.cache/zig
+#15 61.39 install
+#15 61.39 +- install tf-dsv41-rdma-bench
+#15 61.39    +- compile exe tf-dsv41-rdma-bench fast native
+#15 61.39       +- run /usr/local/cuda/bin/nvcc (prefill_attention.fatbin) w
+#15 61.39 ./zig/kernels/cuda/prefill_attention.cu(18): warning #177-D: variable "tf_prefill_attention::SMEM_MAX" was declared but never referenced
+#15 61.39   constexpr int SMEM_MAX = 96 * 1024;
+#15 61.39                 ^
+#15 61.39 
+#15 61.39 Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+#15 61.39 
+#15 61.39 
+#15 DONE 97.7s
+
+#16 [12/12] WORKDIR /workspace
+#16 DONE 0.1s
+
+#17 exporting to image
+#17 exporting layers
+#17 exporting layers 0.3s done
+#17 writing image sha256:64abd69ca8c427dbdfcf9cff8ebd9e1b10792aba9abb161585fa2765a41cf520 done
+#17 naming to docker.io/library/tensorfold-dsv41:exl3-tp2-ac71470c9512 done
+#17 DONE 0.4s
+[prepare.sh] Copying tensorfold-dsv41:exl3-tp2-ac71470c9512 to administrator@10.100.96.2 (docker save | docker load; only missing layers are stored)
+[prepare.sh] Image tensorfold-dsv41:exl3-tp2-ac71470c9512 identical on both Sparks
+[prepare.sh] Downloading Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw @ 45ee5d0f into /home/administrator/.cache/huggingface/hub (196 GiB the first time; resumes)
+[prepare.sh] Checkpoint: /home/administrator/.cache/huggingface/hub/models--Mia-AiLab--DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw/snapshots/45ee5d0fd106c94a3d77f721e09cbb2f50e5a16b (197G)
+[prepare.sh] Downloading Engram's tables: model-00047-of-00048.safetensors, model-00048-of-00048.safetensors of deepseek-ai/DeepSeek-V4.1-Flash-1017 @ 1bae0e10 (~203 GB the first time; resumes)
+[prepare.sh] Engram: /home/administrator/.cache/huggingface/hub/models--deepseek-ai--DeepSeek-V4.1-Flash-1017/snapshots/1bae0e1088993b9b82de08f59de5be5a34e42170 (190G)
+[prepare.sh] Kit: 222 of 223 files match MANIFEST; the image bias is 1017's own
+[prepare.sh] Token map: the same bytes the kit's Engram fixtures were recorded with
+[prepare.sh] Weight file of rank 0: ready
+[prepare.sh] Served folder: /home/administrator/.cache/huggingface/tensorfold-dsv41/45ee5d0f/model (the checkpoint linked, the recipe's chat template)
+[prepare.sh] Worker (administrator@10.100.96.2) reads the checkpoint, the kit and rank 0's files over NFS
+[prepare.sh] Worker: Engram tables on its disk
+[prepare.sh] Worker: weight file of rank 1 ready
+[prepare.sh] Done: both Sparks are ready. Start the server with ./start.sh (port 8888).
+[2/5] Checks: link, previous server, port, memory
+[start.sh] Rail roceP2p1s0f1 <-> roceP2p1s0f1: 10.100.97.1 <-> 10.100.97.2 reaches the peer (MTU 1500): used
+[start.sh] Link: rendezvous 10.100.96.1:29620
+[start.sh]   rank 0 (this node): RoCE rocep1s0f1,roceP2p1s0f1 (GID 3)
+[start.sh]   rank 1 (administrator@10.100.96.2): RoCE rocep1s0f1,roceP2p1s0f1 (GID 3), NFS from 10.100.96.1
+[start.sh] Weights' digests (TF_DS_RANK_CACHE_SHA): a few seconds when cached, about a minute a Spark when a weight file is new
+[start.sh] Weights: rank 0 sha256:26ed983918f754423e189dff8645adae3f6b5c22701eb56e8b3ec0c2986e4167, rank 1 sha256:91084602ebe143c951f27c436cbeadd394784e332804cf5813404dabbee7bd02 (0 s)
+[start.sh] Memory guard on: each rank's container is killed when the memory available stays under 2.5 GiB for 4 s, or falls under 1 GiB (log: memguard.log)
+[3/5] Launch: container dsv41-1017-exl3-tf, rank 1 on the worker, then rank 0 here
+[start.sh] Rank 1 on administrator@10.100.96.2: tf-dsv41-lanes /hf/hub/models--Mia-AiLab--DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw/snapshots/45ee5d0fd106c94a3d77f721e09cbb2f50e5a16b /rank-cache 1 2 10.100.96.1 29620 /hf/tensorfold-dsv41/kit-abe07c7d/kit --engram /engram --token-map /hf/tensorfold-dsv41/45ee5d0f/dsv41_token_map.json --pool 2236416 --streams 4 --drafts 1 --graphs 1 --side 1 --prefetch 1 --aio 1 --graph-cap 128 --rdma rocep1s0f1,roceP2p1s0f1
+[start.sh] Rank 0 here: tensorfold-native serve /hf/tensorfold-dsv41/45ee5d0f/model --backend cuda --host 0.0.0.0 --port 8888 --name deepseek-v4.1-flash --context 1048576 --parallel 4 --max-tokens 65536 --temperature 1.0 --top-p 0.95 --top-k 20 --thinking --spill-dir /spill --spill-gib 64 --spill-min-free-gib 50 --spill-min-tokens 16384
+[4/5] Loading: ~98 GiB of weights on each Spark, then Engram and the caches (a few minutes)
+  │ 
+  │ =============
+  │ == PyTorch ==
+  │ =============
+  │ 
+  │ NVIDIA Release 26.07 (build 373437299)
+  │ PyTorch Version 2.13.0a0+9186a08
+  │ Container image Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+  │ Copyright (c) 2014-2024 Facebook Inc.
+  │ Copyright (c) 2011-2014 Idiap Research Institute (Ronan Collobert)
+  │ Copyright (c) 2012-2014 Deepmind Technologies    (Koray Kavukcuoglu)
+  │ Copyright (c) 2011-2012 NEC Laboratories America (Koray Kavukcuoglu)
+  │ Copyright (c) 2011-2013 NYU                      (Clement Farabet)
+  │ Copyright (c) 2006-2010 NEC Laboratories America (Ronan Collobert, Leon Bottou, Iain Melvin, Jason Weston)
+  │ Copyright (c) 2006      Idiap Research Institute (Samy Bengio)
+  │ Copyright (c) 2001-2004 Idiap Research Institute (Ronan Collobert, Samy Bengio, Johnny Mariethoz)
+  │ Copyright (c) 2015      Google Inc.
+  │ Copyright (c) 2015      Yangqing Jia
+  │ Copyright (c) 2013-2016 The Caffe contributors
+  │ All rights reserved.
+  │ 
+  │ Various files include modifications (c) NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+  │ 
+  │ GOVERNING TERMS: The software and materials are governed by the NVIDIA Software License Agreement
+  │ (found at https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-software-license-agreement/)
+  │ and the Product-Specific Terms for NVIDIA AI Products
+  │ (found at https://www.nvidia.com/en-us/agreements/enterprise-software/product-specific-terms-for-ai-products/).
+  │ 
+  │ NOTE: CUDA Forward Compatibility mode ENABLED.
+  │   Using CUDA 13.3 driver version 610.43.02 with kernel driver version 580.178.04.
+  │   See https://docs.nvidia.com/deploy/cuda-compatibility/ for details.
+  │ 
+  │ info: rank cache: 95.1 GiB of expert entries read whole in 8.2 s
+  │ RDMA rank 0 peer 1 rail 0: gid_index=3 path_mtu=3
+  │ RDMA rank 0 peer 1 rail 1: gid_index=3 path_mtu=3
+  │ info: the prompt pass's scratch in shared regions (TF_DS_PROMPT_ALIAS)
+  │ info: the prompt pass's scratch: 25 buffers of 4253 MiB in shared regions of 1800 MiB (TF_DS_PROMPT_ALIAS)
+  │ info: dsv41: rank 0 KV caches: 1901 MiB on the display reserve (/dev/dri/card0), 0 MiB in normal memory
+  │ info: dsv41: pool 2236416 positions, off 2236416 a part; a conversation may use up to 1048576 tokens; compressed planes 1898 MiB a rank (1898 MiB replicated); arena 2940 MiB used
+  │ info: dsv41 spill: rank 0's store under /spill (64.0 GiB, staging 128 MiB); the ranks agreed
+  │ {"vision": "Pillow 12.3.0 decodes the formats other than PNG"}
+  │ info: dsv41: a broken rank pair ends this server with status 75 for a restart of both ranks (TF_DS_PAIR_BROKEN=degrade: requests fail one by one instead)
+  │ info: CUDA budget for the weights' check counts the 3.87 GiB free on the per-CPU page lists beyond their resting level (neither MemFree nor MemAvailable does)
+  │ [tensorfold] warning: non-loopback server has no API key; requests are open
+  │ [tensorfold] CUDA sm_121 device 0 (NVIDIA GB10, memory shared with the host): model 103.68 GiB; 4 streams at once, 0.00 GiB each at a 1048576-token window, of 0.0 GiB left after a 12.2 GiB reserve; prompts in 4096-row chunks
+  │ [tensorfold] serving deepseek-v4.1-flash at http://0.0.0.0:8888/v1 (sampling: temperature 1.0, top_p 0.95, top_k 20; drafts: on; context: 1048576; loaded in 48.9s)
+  │ [tensorfold] thinking on (the chat template's default): replies reason in reasoning_content before the answer in content, and max_tokens counts both. --no-thinking turns it off; a request can send chat_template_kwargs {"enable_thinking": false}
+  │ [tensorfold] 127.0.0.1 "GET /v1/models HTTP/1.1" 200 -
+[start.sh] Server answered after 54s
+[5/5] Smoke test: one chat completion through both ranks
+[start.sh] OK: 'OK', 2 tokens
+[start.sh] Memory after the load: 10.2 GiB available on this Spark, 8.9 GiB on administrator@10.100.96.2; memguard's floor is 2.5 GiB
+
+  ✔ deepseek-v4.1-flash is now LIVE! on port 8888
+
+    API      http://10.100.96.1:8888/v1   (model: deepseek-v4.1-flash)
+    Access   open: no key, anyone who reaches port 8888 can use it (API_KEY=1 requires one)
+    Window   1048576 tokens · 4 at once · EXL3 2.9 bpw · drafts on · images on · pool 2236416 · spill 64 GiB
+    Logs     docker logs -f dsv41-1017-exl3-tf   (rank 1: ssh administrator@10.100.96.2 docker logs -f dsv41-1017-exl3-tf)
+    Restart  ./start.sh restart
+    Stop     ./stop.sh
+

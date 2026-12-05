@@ -1,0 +1,106 @@
+ptxas info    : 1 bytes gmem
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13dn_kernel_fp8ILi5ELb0EEEviiiNS_6TablesEPKiPK6__halfPK4int4PiPKhPKfPv' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc13dn_kernel_fp8ILi5ELb0EEEviiiNS_6TablesEPKiPK6__halfPK4int4PiPKhPKfPv
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers
+ptxas info    : Compile time = 41.180 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13dn_kernel_fp8ILi4ELb0EEEviiiNS_6TablesEPKiPK6__halfPK4int4PiPKhPKfPv' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc13dn_kernel_fp8ILi4ELb0EEEviiiNS_6TablesEPKiPK6__halfPK4int4PiPKhPKfPv
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 126 registers, used 1 barriers
+ptxas info    : Compile time = 40.724 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13dn_kernel_fp8ILi3ELb0EEEviiiNS_6TablesEPKiPK6__halfPK4int4PiPKhPKfPv' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc13dn_kernel_fp8ILi3ELb0EEEviiiNS_6TablesEPKiPK6__halfPK4int4PiPKhPKfPv
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers
+ptxas info    : Compile time = 41.603 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13dn_kernel_fp8ILi2ELb0EEEviiiNS_6TablesEPKiPK6__halfPK4int4PiPKhPKfPv' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc13dn_kernel_fp8ILi2ELb0EEEviiiNS_6TablesEPKiPK6__halfPK4int4PiPKhPKfPv
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers
+ptxas info    : Compile time = 41.074 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13gu_kernel_fp8ILi5ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc13gu_kernel_fp8ILi5ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers
+ptxas info    : Compile time = 110.351 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13gu_kernel_fp8ILi4ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc13gu_kernel_fp8ILi4ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers
+ptxas info    : Compile time = 103.172 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13gu_kernel_fp8ILi3ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc13gu_kernel_fp8ILi3ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 126 registers, used 1 barriers
+ptxas info    : Compile time = 106.294 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13gu_kernel_fp8ILi2ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc13gu_kernel_fp8ILi2ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers
+ptxas info    : Compile time = 101.139 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc9dn_kernelILi4ELb1EEEviiNS_6TablesEPKiPK6__halfPK4int4PiS6_Pv' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc9dn_kernelILi4ELb1EEEviiNS_6TablesEPKiPK6__halfPK4int4PiS6_Pv
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 117 registers, used 1 barriers
+ptxas info    : Compile time = 27.512 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc9dn_kernelILi3ELb1EEEviiNS_6TablesEPKiPK6__halfPK4int4PiS6_Pv' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc9dn_kernelILi3ELb1EEEviiNS_6TablesEPKiPK6__halfPK4int4PiS6_Pv
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 120 registers, used 1 barriers
+ptxas info    : Compile time = 28.874 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc9dn_kernelILi2ELb1EEEviiNS_6TablesEPKiPK6__halfPK4int4PiS6_Pv' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc9dn_kernelILi2ELb1EEEviiNS_6TablesEPKiPK6__halfPK4int4PiS6_Pv
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers
+ptxas info    : Compile time = 27.813 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc9dn_kernelILi4ELb0EEEviiNS_6TablesEPKiPK6__halfPK4int4PiS6_Pv' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc9dn_kernelILi4ELb0EEEviiNS_6TablesEPKiPK6__halfPK4int4PiS6_Pv
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 117 registers, used 1 barriers
+ptxas info    : Compile time = 27.019 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc9dn_kernelILi3ELb0EEEviiNS_6TablesEPKiPK6__halfPK4int4PiS6_Pv' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc9dn_kernelILi3ELb0EEEviiNS_6TablesEPKiPK6__halfPK4int4PiS6_Pv
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 120 registers, used 1 barriers
+ptxas info    : Compile time = 28.644 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc9dn_kernelILi2ELb0EEEviiNS_6TablesEPKiPK6__halfPK4int4PiS6_Pv' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc9dn_kernelILi2ELb0EEEviiNS_6TablesEPKiPK6__halfPK4int4PiS6_Pv
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers
+ptxas info    : Compile time = 27.846 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc9gu_kernelILi4ELb0EEEvPKviiNS_6TablesEPKiPK4int4PiP6__halffSB_' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc9gu_kernelILi4ELb0EEEvPKviiNS_6TablesEPKiPK4int4PiP6__halffSB_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers
+ptxas info    : Compile time = 83.001 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc9gu_kernelILi3ELb0EEEvPKviiNS_6TablesEPKiPK4int4PiP6__halffSB_' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc9gu_kernelILi3ELb0EEEvPKviiNS_6TablesEPKiPK4int4PiP6__halffSB_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers
+ptxas info    : Compile time = 85.359 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc9gu_kernelILi2ELb0EEEvPKviiNS_6TablesEPKiPK4int4PiP6__halffSB_' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc9gu_kernelILi2ELb0EEEvPKviiNS_6TablesEPKiPK4int4PiP6__halffSB_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers
+ptxas info    : Compile time = 82.716 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc9gu_kernelILi4ELb1EEEvPKviiNS_6TablesEPKiPK4int4PiP6__halffSB_' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc9gu_kernelILi4ELb1EEEvPKviiNS_6TablesEPKiPK4int4PiP6__halffSB_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers
+ptxas info    : Compile time = 83.503 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc9gu_kernelILi3ELb1EEEvPKviiNS_6TablesEPKiPK4int4PiP6__halffSB_' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc9gu_kernelILi3ELb1EEEvPKviiNS_6TablesEPKiPK4int4PiP6__halffSB_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers
+ptxas info    : Compile time = 85.732 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc9gu_kernelILi2ELb1EEEvPKviiNS_6TablesEPKiPK4int4PiP6__halffSB_' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc9gu_kernelILi2ELb1EEEvPKviiNS_6TablesEPKiPK4int4PiP6__halffSB_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers
+ptxas info    : Compile time = 82.828 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc15worklist_kernelEPKliP4int4S3_Pi' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc15worklist_kernelEPKliP4int4S3_Pi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 46 registers, used 1 barriers, 384 bytes smem
+ptxas info    : Compile time = 7.444 ms

@@ -1,0 +1,9 @@
+branch: perf/moe-prefill-fp8-mul1
+head_sha: bc0d3ebeb21e699a6274706259d1d4f351664c0f
+base_develop: 4aee5ebcd6506899ab39282e39bb4f4f1f1b2ca3
+env_sha256: 03ba0caf4808c8080bd097054523bdfbff8974f6986b3958008f304fbadcead9
+local_sh_sha256: 2da6768c9e19174fdd6ad0898812abef5598d31c69443313ae7ad500170c1f32
+image_live_before: tensorfold-dsv41:exl3-tp2-5f093eacf193
+head_clocks_idle: 208 MHz, 3003 MHz
+knobs: CONTEXT=1048576 POOL=2236416 PARALLEL=4 MAX_TOKENS=65536 SPILL=64
+note: serve stopped for the build/GPU work (./stop.sh, both ranks); restored at the end.
