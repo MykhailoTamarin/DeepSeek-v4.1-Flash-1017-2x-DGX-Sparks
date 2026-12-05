@@ -1,0 +1,492 @@
+{
+ "schema": 1,
+ "label": "",
+ "model": "deepseek-v4.1-flash",
+ "url": "http://127.0.0.1:8888",
+ "salt": "v2-on-1796492225",
+ "seed": 1234,
+ "thinking": false,
+ "started": "2026-12-05T19:41:24+0200",
+ "host": "spark-6b20",
+ "python": "3.12.3",
+ "argv": [
+  "--model",
+  "deepseek-v4.1-flash",
+  "--suite",
+  "decode,multi",
+  "--streams",
+  "1,2,4",
+  "--reps",
+  "5",
+  "--salt",
+  "v2-on-1796492225",
+  "--out",
+  "runs/perf/moe-prefill-fp8-mul1/decode-on-v2.json"
+ ],
+ "snapshots": {},
+ "runs": [
+  {
+   "prompt_tokens": 40,
+   "completion_tokens": 256,
+   "cached_tokens": 0,
+   "ttft_s": 0.18476982799984398,
+   "prefill_tok_s": 216.48556170130644,
+   "decode_tok_s": 62.100503518694964,
+   "total_s": 4.291131781999866,
+   "sse_events": 128,
+   "finish_reason": "length",
+   "t_last": 11381.966275404,
+   "text": "# The Printing Press: A History of the Machine That Remade the World\n\nFew inventions in human history have exerted as profound and far-reaching an influence as the printing press. Before its advent, knowledge was the guarded possession of a privileged few\u2014monks, scribes, scholars, and the wealthy\u2014and the reproduction of texts was a slow, painstaking, and expensive endeavor. The emergence of movable type printing in fifteenth-century Europe set in motion a cascade of transformations that would reshape religion, politics, science, education, and culture across the globe. This essay traces the long history of the printing press, from its conceptual antecedents in Asia through its European invention, its rapid spread and refinement, its role in epochal upheavals, and its eventual evolution into the modern printing industries that underpin contemporary civilization.\n\n## Antecedents: Printing Before Gutenberg\n\nThe story of the printing press does not begin in Europe. Long before Johannes Gutenberg assembled his ingenious machine in Mainz, civilizations across Asia had developed sophisticated methods for reproducing text and image. In China, woodblock printing\u2014a technique in which a carved wooden block is inked and pressed onto paper\u2014emerged as early as the seventh century during the Tang dynasty. The earliest surviving dated printed document,",
+   "server": {
+    "enable_thinking": false,
+    "reasoning_effort": "none",
+    "engine": "lanes",
+    "tokens_per_second": 62.09873884701385,
+    "seconds": 4.289138875,
+    "prefill_seconds": 0.182548858,
+    "prefill_widths": [],
+    "prefill_raised": [],
+    "time_to_first_token": 0.183455121,
+    "sampling": "greedy",
+    "drafts": true,
+    "token_sha": "66d6b54ce064",
+    "min_rows": 1
+   },
+   "draft": {},
+   "suite": "decode",
+   "rep": 0
+  },
+  {
+   "prompt_tokens": 40,
+   "completion_tokens": 256,
+   "cached_tokens": 0,
+   "ttft_s": 0.15597949200127914,
+   "prefill_tok_s": 256.44396892683795,
+   "decode_tok_s": 58.48426537226231,
+   "total_s": 4.516591387000517,
+   "sse_events": 137,
+   "finish_reason": "length",
+   "t_last": 11386.482664281,
+   "text": "# The Printing Press: A History of the Machine That Remade the World\n\nFew inventions in human history have exerted as profound and far-reaching an influence as the printing press. Before its advent, knowledge was a fragile, scarce commodity, laboriously copied by hand and hoarded by a privileged few. After its introduction, knowledge became something that could be reproduced rapidly, cheaply, and in quantities that would have astonished the scribes of earlier ages. The story of the printing press is not merely a story about a machine; it is a story about the transformation of civilization itself\u2014about religion, politics, science, commerce, and the very nature of human thought. To trace its history is to trace the arc of the modern world's emergence from the medieval one.\n\n## The World Before Print\n\nTo appreciate the revolutionary character of the printing press, one must first understand the conditions that preceded it. For centuries, books in Europe were produced by hand, primarily by monks in monastic scriptoria. A single copy of a Bible might take a scribe months or even years to complete, and the resulting volume could cost as much as a small house. Literacy was confined largely to the clergy and a narrow elite. Libraries were tiny by modern standards\u2014a collection of a few dozen books was",
+   "server": {
+    "enable_thinking": false,
+    "reasoning_effort": "none",
+    "engine": "lanes",
+    "tokens_per_second": 58.475318279833104,
+    "seconds": 4.514590687,
+    "prefill_seconds": 0.153748426,
+    "prefill_widths": [],
+    "prefill_raised": [],
+    "time_to_first_token": 0.154858991,
+    "sampling": "greedy",
+    "drafts": true,
+    "token_sha": "a74336979bba",
+    "min_rows": 1
+   },
+   "draft": {},
+   "suite": "decode",
+   "rep": 1
+  },
+  {
+   "prompt_tokens": 40,
+   "completion_tokens": 256,
+   "cached_tokens": 0,
+   "ttft_s": 0.154557683999883,
+   "prefill_tok_s": 258.80304986991314,
+   "decode_tok_s": 57.94257860012362,
+   "total_s": 4.555569693000507,
+   "sse_events": 137,
+   "finish_reason": "length",
+   "t_last": 11391.038720401,
+   "text": "# The Printing Press: A History of the Machine That Remade the World\n\nFew inventions in human history have exerted as profound and far-reaching an influence as the printing press. Before its advent, knowledge was a fragile, scarce commodity, laboriously copied by hand and hoarded by a privileged few. After its introduction, knowledge became a force capable of circulating across continents, toppling entrenched authorities, fueling revolutions, and accelerating the pace of discovery in every field of human endeavor. The story of the printing press is not merely a story about a machine; it is the story of how information became democratized, and how that democratization reshaped religion, politics, science, economics, and culture across the globe. To understand the modern world, one must understand the long and intricate history of this remarkable technology\u2014from its distant precursors in ancient China to its refinement in fifteenth-century Europe, through centuries of innovation, regulation, and revolution, and into the digital age that continues to transform it today.\n\n## Precursors: Printing Before Gutenberg\n\nThe impulse to reproduce text mechanically is far older than the famous German goldsmith commonly credited with inventing the printing press. Long before Johannes Gutenberg assembled his movable-type system in the mid-fifteenth century, civilizations across Asia had developed sophisticated methods",
+   "server": {
+    "enable_thinking": false,
+    "reasoning_effort": "none",
+    "engine": "lanes",
+    "tokens_per_second": 57.93725689808172,
+    "seconds": 4.554354457,
+    "prefill_seconds": 0.153015619,
+    "prefill_widths": [],
+    "prefill_raised": [],
+    "time_to_first_token": 0.153598861,
+    "sampling": "greedy",
+    "drafts": true,
+    "token_sha": "caa069b8c2d8",
+    "min_rows": 1
+   },
+   "draft": {},
+   "suite": "decode",
+   "rep": 2
+  },
+  {
+   "prompt_tokens": 40,
+   "completion_tokens": 256,
+   "cached_tokens": 0,
+   "ttft_s": 0.15353553600107261,
+   "prefill_tok_s": 260.52600617306314,
+   "decode_tok_s": 63.0653410108085,
+   "total_s": 4.197560279000754,
+   "sse_events": 127,
+   "finish_reason": "length",
+   "t_last": 11395.2359087,
+   "text": "# The Printing Press: A History of the Machine That Remade the World\n\nFew inventions in human history have exerted as profound and far-reaching an influence as the printing press. Before its advent, knowledge was the guarded possession of a privileged few\u2014monks, scribes, scholars, and the wealthy\u2014who could afford the enormous expense of hand-copied manuscripts. Books were rare, precious objects, often chained to lecterns in monastic libraries to prevent theft. The labor required to produce a single volume could occupy a scribe for months or even years. Into this world of scarcity and exclusivity came a machine that, within a few decades, would multiply the availability of the written word by orders of magnitude, setting in motion transformations in religion, science, politics, and culture whose effects are still unfolding today. The history of the printing press is therefore not merely a history of technology; it is a history of how humanity's relationship with knowledge itself was fundamentally altered.\n\n## Precursors: The Long Road to Movable Type\n\nThe story of the printing press does not begin with Johannes Gutenberg in the fifteenth century. It begins much earlier, with the development of writing systems, the invention of paper, and the gradual refinement of techniques for reproducing text and images. In ancient",
+   "server": {
+    "enable_thinking": false,
+    "reasoning_effort": "none",
+    "engine": "lanes",
+    "tokens_per_second": 63.05627044022326,
+    "seconds": 4.196046086,
+    "prefill_seconds": 0.151915104,
+    "prefill_widths": [],
+    "prefill_raised": [],
+    "time_to_first_token": 0.152607193,
+    "sampling": "greedy",
+    "drafts": true,
+    "token_sha": "f1da49d253e8",
+    "min_rows": 1
+   },
+   "draft": {},
+   "suite": "decode",
+   "rep": 3
+  },
+  {
+   "prompt_tokens": 40,
+   "completion_tokens": 256,
+   "cached_tokens": 0,
+   "ttft_s": 0.15612405599858903,
+   "prefill_tok_s": 256.2065131100713,
+   "decode_tok_s": 62.458885091726984,
+   "total_s": 4.238918377999653,
+   "sse_events": 128,
+   "finish_reason": "length",
+   "t_last": 11399.475441089,
+   "text": "# The Printing Press: A History of the Machine That Remade the World\n\nFew inventions in human history have exerted as profound and far-reaching an influence as the printing press. Before its advent, knowledge was the guarded possession of a privileged few\u2014monks, scribes, scholars, and the wealthy\u2014who could afford the enormous expense of hand-copied manuscripts. Books were rare, precious objects, often chained to lecterns in monastic libraries to prevent theft. The labor required to produce a single volume could occupy a scribe for months or even years. Into this world of scarcity and slow transmission came a machine that would, within a few decades, transform the intellectual, religious, political, and scientific landscape of Europe and eventually the entire globe. The story of the printing press is not merely a story of technology; it is the story of how humanity's relationship with knowledge itself was fundamentally altered.\n\n## Antecedents: Printing Before Gutenberg\n\nThe idea of reproducing text mechanically did not spring fully formed from the mind of a single inventor. Long before Johannes Gutenberg assembled his famous press in the mid-fifteenth century, various cultures had developed methods for duplicating written material. In China, woodblock printing had been practiced since at least the seventh century during",
+   "server": {
+    "enable_thinking": false,
+    "reasoning_effort": "none",
+    "engine": "lanes",
+    "tokens_per_second": 62.44551599649286,
+    "seconds": 4.236998365,
+    "prefill_seconds": 0.153407426,
+    "prefill_widths": [],
+    "prefill_raised": [],
+    "time_to_first_token": 0.154560999,
+    "sampling": "greedy",
+    "drafts": true,
+    "token_sha": "90847269505a",
+    "min_rows": 1
+   },
+   "draft": {},
+   "suite": "decode",
+   "rep": 4
+  },
+  {
+   "suite": "multi",
+   "streams": 1,
+   "rep": 0,
+   "errors": [],
+   "per_stream_decode_tok_s": [
+    60.001618081292975
+   ],
+   "ttft_s": [
+    0.1597100529997988
+   ],
+   "completion_tokens": 256,
+   "window_s": 4.249885388999246,
+   "aggregate_tok_s": 60.001618081292975,
+   "mean_stream_decode_tok_s": 60.001618081292975,
+   "draft": {}
+  },
+  {
+   "suite": "multi",
+   "streams": 1,
+   "rep": 1,
+   "errors": [],
+   "per_stream_decode_tok_s": [
+    59.591327067693605
+   ],
+   "ttft_s": [
+    0.16044150400011858
+   ],
+   "completion_tokens": 256,
+   "window_s": 4.279146187000151,
+   "aggregate_tok_s": 59.591327067693605,
+   "mean_stream_decode_tok_s": 59.591327067693605,
+   "draft": {}
+  },
+  {
+   "suite": "multi",
+   "streams": 1,
+   "rep": 2,
+   "errors": [],
+   "per_stream_decode_tok_s": [
+    63.76123630791489
+   ],
+   "ttft_s": [
+    0.16150980000020354
+   ],
+   "completion_tokens": 256,
+   "window_s": 3.9992951010008255,
+   "aggregate_tok_s": 63.76123630791489,
+   "mean_stream_decode_tok_s": 63.76123630791489,
+   "draft": {}
+  },
+  {
+   "suite": "multi",
+   "streams": 1,
+   "rep": 3,
+   "errors": [],
+   "per_stream_decode_tok_s": [
+    61.253447499264695
+   ],
+   "ttft_s": [
+    0.15934446200117236
+   ],
+   "completion_tokens": 256,
+   "window_s": 4.163030986999729,
+   "aggregate_tok_s": 61.253447499264695,
+   "mean_stream_decode_tok_s": 61.253447499264695,
+   "draft": {}
+  },
+  {
+   "suite": "multi",
+   "streams": 1,
+   "rep": 4,
+   "errors": [],
+   "per_stream_decode_tok_s": [
+    58.453153001787435
+   ],
+   "ttft_s": [
+    0.16254916900106764
+   ],
+   "completion_tokens": 256,
+   "window_s": 4.362467838000157,
+   "aggregate_tok_s": 58.453153001787435,
+   "mean_stream_decode_tok_s": 58.453153001787435,
+   "draft": {}
+  },
+  {
+   "suite": "multi",
+   "streams": 2,
+   "rep": 0,
+   "errors": [],
+   "per_stream_decode_tok_s": [
+    44.69785423722637,
+    43.428922895613205
+   ],
+   "ttft_s": [
+    0.3283839079995232,
+    0.16177620200141973
+   ],
+   "completion_tokens": 512,
+   "window_s": 5.871720622999419,
+   "aggregate_tok_s": 86.85699350243941,
+   "mean_stream_decode_tok_s": 44.06338856641979,
+   "draft": {}
+  },
+  {
+   "suite": "multi",
+   "streams": 2,
+   "rep": 1,
+   "errors": [],
+   "per_stream_decode_tok_s": [
+    45.44916995193781,
+    42.99311593485128
+   ],
+   "ttft_s": [
+    0.32867291799993836,
+    0.16290401699916401
+   ],
+   "completion_tokens": 512,
+   "window_s": 5.9311821080009395,
+   "aggregate_tok_s": 85.98623186970256,
+   "mean_stream_decode_tok_s": 44.22114294339455,
+   "draft": {}
+  },
+  {
+   "suite": "multi",
+   "streams": 2,
+   "rep": 2,
+   "errors": [],
+   "per_stream_decode_tok_s": [
+    45.57515467461471,
+    46.86919800683743
+   ],
+   "ttft_s": [
+    0.32898347999980615,
+    0.16137478699965868
+   ],
+   "completion_tokens": 512,
+   "window_s": 5.762864639000327,
+   "aggregate_tok_s": 88.49765384884499,
+   "mean_stream_decode_tok_s": 46.222176340726065,
+   "draft": {}
+  },
+  {
+   "suite": "multi",
+   "streams": 2,
+   "rep": 3,
+   "errors": [],
+   "per_stream_decode_tok_s": [
+    44.63216139544222,
+    43.772439538816876
+   ],
+   "ttft_s": [
+    0.32891870099956577,
+    0.1597816680005053
+   ],
+   "completion_tokens": 512,
+   "window_s": 5.882612427998538,
+   "aggregate_tok_s": 86.69617559243473,
+   "mean_stream_decode_tok_s": 44.20230046712955,
+   "draft": {}
+  },
+  {
+   "suite": "multi",
+   "streams": 2,
+   "rep": 4,
+   "errors": [],
+   "per_stream_decode_tok_s": [
+    46.402255712429685,
+    43.022028534175426
+   ],
+   "ttft_s": [
+    0.3277892440000869,
+    0.16152482100005727
+   ],
+   "completion_tokens": 512,
+   "window_s": 5.927196106000338,
+   "aggregate_tok_s": 86.04405706835085,
+   "mean_stream_decode_tok_s": 44.712142123302556,
+   "draft": {}
+  },
+  {
+   "suite": "multi",
+   "streams": 4,
+   "rep": 0,
+   "errors": [],
+   "per_stream_decode_tok_s": [
+    36.961842498136214,
+    36.08264771891614,
+    34.84656638185343,
+    34.472157176069544
+   ],
+   "ttft_s": [
+    0.659693771000093,
+    0.49216199799957394,
+    0.3268306350000785,
+    0.16170266199878824
+   ],
+   "completion_tokens": 1024,
+   "window_s": 7.483820781000759,
+   "aggregate_tok_s": 136.29401743418055,
+   "mean_stream_decode_tok_s": 35.59080344374383,
+   "draft": {}
+  },
+  {
+   "suite": "multi",
+   "streams": 4,
+   "rep": 1,
+   "errors": [],
+   "per_stream_decode_tok_s": [
+    32.15658116095373,
+    33.6537637516101,
+    34.232324374334176,
+    31.72777920592992
+   ],
+   "ttft_s": [
+    0.49270649699974456,
+    0.32672910600012983,
+    0.6594472249998944,
+    0.16082568199999514
+   ],
+   "completion_tokens": 1024,
+   "window_s": 8.261911966001207,
+   "aggregate_tok_s": 123.45810560526746,
+   "mean_stream_decode_tok_s": 32.942612123206985,
+   "draft": {}
+  },
+  {
+   "suite": "multi",
+   "streams": 4,
+   "rep": 2,
+   "errors": [],
+   "per_stream_decode_tok_s": [
+    26.071377666700748,
+    33.17811189184782,
+    34.80587701966775,
+    32.85367272634236
+   ],
+   "ttft_s": [
+    0.32944313300140493,
+    0.16278539300037664,
+    0.66206905099898,
+    0.49755506700057595
+   ],
+   "completion_tokens": 1024,
+   "window_s": 9.947664433999307,
+   "aggregate_tok_s": 102.5366312632969,
+   "mean_stream_decode_tok_s": 31.72725982613967,
+   "draft": {}
+  },
+  {
+   "suite": "multi",
+   "streams": 4,
+   "rep": 3,
+   "errors": [],
+   "per_stream_decode_tok_s": [
+    31.709013406214343,
+    35.187186757326685,
+    32.5324405517194,
+    32.368188903270976
+   ],
+   "ttft_s": [
+    0.32928191000064544,
+    0.6573566160004702,
+    0.161814814000536,
+    0.49419213399960427
+   ],
+   "completion_tokens": 1024,
+   "window_s": 8.210260396999729,
+   "aggregate_tok_s": 124.23479289070272,
+   "mean_stream_decode_tok_s": 32.94920740463285,
+   "draft": {}
+  },
+  {
+   "suite": "multi",
+   "streams": 4,
+   "rep": 4,
+   "errors": [],
+   "per_stream_decode_tok_s": [
+    33.8520076435667,
+    33.12432144567587,
+    33.702568991362305,
+    34.04521734152928
+   ],
+   "ttft_s": [
+    0.6612850530000287,
+    0.4958071029996063,
+    0.16308382900024299,
+    0.3305824470007792
+   ],
+   "completion_tokens": 1024,
+   "window_s": 8.031291790999603,
+   "aggregate_tok_s": 127.00323018310448,
+   "mean_stream_decode_tok_s": 33.68102885553354,
+   "draft": {}
+  }
+ ],
+ "summary": {
+  "decode.tok_s": 62.100503518694964,
+  "decode.ttft_s": 0.15597949200127914,
+  "decode.accepted_over_drafted": null,
+  "multi.1.aggregate_tok_s": 60.001618081292975,
+  "multi.1.per_stream_tok_s": 60.001618081292975,
+  "multi.2.aggregate_tok_s": 86.69617559243473,
+  "multi.2.per_stream_tok_s": 44.22114294339455,
+  "multi.4.aggregate_tok_s": 124.23479289070272,
+  "multi.4.per_stream_tok_s": 32.94920740463285,
+  "errors": 0
+ },
+ "finished": "2026-12-05T19:43:21+0200"
+}

@@ -1,5 +1,47 @@
 # Changelog
 
+## 2026-12-05 — FP8 E4M3 MoE prefill (`0075`, on by default); the mask-bits patch is withdrawn
+
+> This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.
+
+- `zig/patches/0075-candidate-mask-bits.patch` **removed**. It bit-packed the candidate pool's u8 block mask
+  (`u32 [cap, ceil(pool_ms/32)]`) for a 113 MiB smaller arena and cost 0.3-0.5 % prefill. The u8 mask is back:
+  the prompt pass is 4,702 MiB of buffers in 1,913 MiB of shared regions and the arena is 3,053 MiB. The patch's
+  measurement (mask 512 -> 64 MiB; `exact` 44/44 identical; 40/40 kernel checks) is kept in `LOCAL.md` §3.24 and
+  the old changelog entry below.
+
+- `zig/patches/0075-moe-prefill-fp8.patch` (**renumbered from the branch's `0076`; on by default**,
+  `TF_DS_MOE_PREFILL_FP8=0` disables): the routed experts' prefill runs on FP8 E4M3 tensor cores. The engine's
+  `group_count`/`group_place`/work-list scheduling is kept for the bf16 path; the FP8 path builds its own work list
+  from `pick`/`wts`, feeds the reference `gu_kernel_fp8`/`dn_kernel_fp8` (EXL3 `mul1` trellis decoded with
+  **codebook 2**, per-row Cauchy-Schwarz scales, `m16n8k32`; gate+up fused, the input rotation inside the kernel),
+  and launches the shared expert as its own group because its K (4/5) differs from the routed experts' (2/3).
+  The kernels are a torch-free fatbin (vendored ExLlamaV3 headers) driven by `moe_prefill_fp8.zig`; the first
+  calls compare against the bf16 path on the real layers (`cos >= 0.996`, `rms <= 0.08`) and any error or
+  tolerance failure disarms to bf16 for the process. The scaffold's `kCbMcg=0` was wrong — `mul1` is codebook 2.
+  Host compile: 0 spills, 126-128 registers, `sm_121a`.
+
+  Measured on this headless pair (image `35c3eeadf58b`, `POOL=2236416`, `PARALLEL=4`, spill 64, NCCL bundle,
+  2,190/2,177-2,184 MHz, cold prompts, 3 reps, unique salt):
+
+  | 8K/32K/64K/128K | 8K | 32K | 64K | 128K |
+  | --- | --- | --- | --- | --- |
+  | bf16 (`TF_DS_MOE_PREFILL_FP8=0`) | 2,227 | 2,400 | 2,428 | 2,258 |
+  | FP8 | **2,694** | **2,929** | **2,954** | **2,698** |
+  | gain | **+21.0 %** | **+22.0 %** | **+21.7 %** | **+19.5 %** |
+
+  Decode 62.1 vs 61.1 tok/s; 2/4-stream aggregates 86.7/124.2 vs 89.6/123.7 tok/s; short TTFT
+  190/240/260 vs 200/240/280 ms. The **KV reserve is unchanged** (1,901 MiB display / 0 host, pool 2,236,416;
+  arena 3,053 MiB); the FP8 scratch costs ~0.1 GiB of MemAvailable (9.3-9.8/10.0 GiB). Quality: `validate` 8/8,
+  `toolcheck` OK, `needle` 194,871 tok correct (74.6 s); FP8 is **not bit-exact** (`exact` 19/44 differ,
+  recorded). Self-check on the real layers: `max_rel` 1.4-1.7e-3, `rms_rel` 3.0-3.3e-2, `cos` 0.9995.
+  Rollback: `TF_DS_MOE_PREFILL_FP8=0` in `.env` (or the environment) and a restart; the bf16 path is untouched.
+
+- `.env.example` added (tracked): the tested headless pair's values, `API_KEY=1` (the safe default; our live box
+  runs open, `0`), a header saying this is the **headless** configuration and what changes on a machine that also
+  runs a desktop. `TF_DS_MOE_PREFILL_FP8=1` is documented in `.env` and in the example.
+
+
 ## 2026-12-04 — `0075` (`117932e`), the served build
 
 > This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.

@@ -60,6 +60,30 @@ Clean prefill 8K/32K/64K/128K: 2,206/2,396/2,414/2,331 -> 2,207/2,402/2,418/2,33
 measured run-to-run noise (develop-vs-develop was -2.6% to +1.4%); they are not a claimed gain. `tools/exact.py` is
 36/36 identical; `toolcheck` and `validate` pass.
 
+### FP8 E4M3 MoE prefill (`0075`, on by default)
+
+The routed experts' prefill runs on FP8 E4M3 tensor cores: the EXL3 `mul1` trellis is decoded with codebook 2 and
+fed to `gu_kernel_fp8`/`dn_kernel_fp8` (per-row Cauchy-Schwarz scales, `m16n8k32`; gate+up fused, the input
+rotation inside the kernel), with the shared expert launched as its own group. The first calls compare it with the
+bf16 path on the real layers and any error or tolerance failure disarms to bf16 for the process. It is **on by
+default**; `TF_DS_MOE_PREFILL_FP8=0` restores the bf16 path (the example `.env` pins `1`).
+
+Measured on this headless pair (image `35c3eeadf58b`, `POOL=2236416`, `PARALLEL=4`, spill 64, NCCL bundle,
+2,190/2,177-2,184 MHz, cold prompts, 3 reps, unique salt):
+
+| | 8K | 32K | 64K | 128K |
+| --- | --- | --- | --- | --- |
+| Prefill bf16, tok/s | 2,227 | 2,400 | 2,428 | 2,258 |
+| Prefill FP8, tok/s | **2,694** | **2,929** | **2,954** | **2,698** |
+| Gain | **+21.0 %** | **+22.0 %** | **+21.7 %** | **+19.5 %** |
+
+Decode 62.1 vs 61.1 tok/s, 2/4-stream aggregates 86.7/124.2 vs 89.6/123.7 tok/s, short TTFT 190/240/260 vs
+200/240/280 ms. The **KV reserve is unchanged** (1,901 MiB display / 0 host, pool 2,236,416; arena 3,053 MiB);
+the FP8 scratch costs ~0.1 GiB of MemAvailable (9.3-9.8/10.0 GiB). `validate` 8/8, `toolcheck` OK, `needle`
+194,871 tok correct (74.6 s); FP8 is not bit-exact (`exact` 19/44 differ, recorded). Host compile: 0 spills,
+126-128 registers, `sm_121a`. The withdrawn candidate-mask-bits patch means the u8 pool mask is back, hence the
+3,053 MiB arena.
+
 ## Requirements
 
 - **Two DGX Sparks** (or two GB10 systems with 128 GB unified memory) with nothing else large on them: the weights take ~98 GiB a
@@ -81,7 +105,8 @@ On the head:
 ```bash
 git clone https://github.com/MiaAI-Lab/DeepSeek-v4.1-Flash-1017-2x-DGX-Sparks.git
 cd DeepSeek-v4.1-Flash-1017-2x-DGX-Sparks
-cp scripts/local.sh.example scripts/local.sh     # set WORKER=user@192.0.2.2 in it (and FABRIC_PEER, see the paragraph below)
+cp .env.example .env                             # the tested HEADLESS pair values; edit WORKER (API_KEY=1 in the example)
+cp scripts/local.sh.example scripts/local.sh     # optional: the measured NCCL prefill bundle (WORKER may live here too)
 DRY_RUN=1 ./start.sh                              # prints what it would do; changes and starts nothing
 ./start.sh
 ```

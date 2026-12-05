@@ -2,12 +2,13 @@
 
 Branch: `perf/moe-prefill-fp8-mul1` (base `origin/develop` @ `4aee5eb`).
 Status: **tested; adopt candidate, branch only (no `develop` merge).** The `mul1`
-adaptation is integrated in `0076-moe-prefill-fp8.patch` behind `TF_DS_MOE_PREFILL_FP8`
-(default off), with a first-call self-check that disarms to the bf16 path. Results
-(12-05): host compile 0 spills / 126–128 regs / sm_121a; real-layer self-check
-cos 0.9995, rms_rel 2.2–3.4e-2; per-layer FP8/bf16 1.65–1.72× at m≈2048; prefill
-**+20.3/+20.5/+19.8/+18.2 %** at 8K/32K/64K/128K; decode/TTFT flat; `validate` 8/8,
-`toolcheck` OK, `needle` CORRECT; `exact` 19/44 differ (non-bit-exact).
+adaptation is integrated in `0075-moe-prefill-fp8.patch` behind `TF_DS_MOE_PREFILL_FP8`
+(**default on; `0` disables**), with a first-call self-check that disarms to bf16. Results
+(12-05, image `35c3eeadf58b`): host compile 0 spills / 126–128 regs / sm_121a; real-layer
+self-check cos 0.9995, rms_rel 3.0–3.3e-2; per-layer FP8/bf16 1.65–1.72× at m≈2048; prefill
+**+21.0/+22.0/+21.7/+19.5 %** at 8K/32K/64K/128K; decode/TTFT flat; KV 1901/0 unchanged;
+`validate` 8/8, `toolcheck` OK, `needle` CORRECT; `exact` 19/44 differ (non-bit-exact).
+The previous `0075-candidate-mask-bits` is withdrawn (the u8 pool mask is back).
 Evidence: `runs/perf/moe-prefill-fp8-mul1/REPORT.md`. **`kCbMcg` is 2 (`mul1`)** —
 the scaffold's 0 was wrong (0 is not a codebook; the engine's `codebook_mul1 = 2`).
 

@@ -2575,7 +2575,7 @@ index 0000000..fa05173
 --- /dev/null
 +++ b/zig/src/families/dsv41/moe_prefill_fp8.zig
 @@ -0,0 +1,470 @@
-+//! FP8 E4M3 routed-MoE prefill (TF_DS_MOE_PREFILL_FP8=1, default off).
++//! FP8 E4M3 routed-MoE prefill (TF_DS_MOE_PREFILL_FP8, default on; =0 disables).
 +//!
 +//! Replaces the bf16 prompt path of exl3_experts.prompt — group_count/group_place/work_list, rot_in,
 +//! grouped_mma (gate and up), gateup_epilogue, grouped_rows (down), down_combine — with the reference
@@ -2623,14 +2623,14 @@ index 0000000..fa05173
 +    return std.fmt.parseInt(u32, std.mem.span(v), 10) catch dflt;
 +}
 +
-+/// True once (TF_DS_MOE_PREFILL_FP8=1); the switch is read once per process.
++/// True unless TF_DS_MOE_PREFILL_FP8=0 (default on); read once per process.
 +pub fn enabled() bool {
 +    const S = struct {
 +        var done = false;
 +        var on = false;
 +    };
 +    if (!S.done) {
-+        S.on = envFlag("TF_DS_MOE_PREFILL_FP8");
++        S.on = if (std.c.getenv("TF_DS_MOE_PREFILL_FP8")) |v| !std.mem.eql(u8, std.mem.span(v), "0") else true;
 +        S.done = true;
 +    }
 +    return S.on;
