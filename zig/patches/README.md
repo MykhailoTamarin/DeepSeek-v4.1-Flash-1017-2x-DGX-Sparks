@@ -127,3 +127,10 @@ repairs `0075`'s `decodeLaunches` test calls (nine of ten arguments, so dsv41's 
 argument; `=1` selects a 4-stage K=2 (deeper pipeline at the same 2 CTAs/SM) and a 2-stage K=5 (36,880 B of smem instead of
 55,312, so a shared 5/5 expert gets 2 CTAs/SM instead of 1 — the 100 KiB/SM carveout). `k2` / `k5` select one arm. The FP8
 decode, scales, epilogue and first-call self-check are unchanged; the measurement is in `runs/perf/moe-fp8-tuning/`.
+
+`0078-moe-fp8-weight-reuse.patch` (`TF_DS_MOE_FP8_WIDE=1`; unset = the `0075`/`0077` shape) is this kit's FP8 MoE
+weight-byte experiment for `docs/perf/moe-fp8-weight-reuse.md`: the gate+up tile becomes 96 rows (MT=96, 2 stages, a
+20-item slab, 1 CTA/SM — the epilogue's 52,224 B dominates; 0 spills, 236–243 registers) and `tf_moe_fp8_prep` builds
+96-row items, so a 96-row expert in a 4,096-row pass decodes its trellis once instead of twice. `MT`/`STAGES`/`SLAB`/
+`MINB` are template arguments; the served 64-row shape is unchanged. decode/scales/epilogue/self-check unchanged.
+Measurement in `runs/perf/moe-fp8-weight-reuse/`.

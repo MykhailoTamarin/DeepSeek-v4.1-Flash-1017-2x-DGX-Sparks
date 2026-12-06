@@ -1,0 +1,420 @@
+diff --git a/zig/kernels/cuda/moe_prefill_fp8.cu b/zig/kernels/cuda/moe_prefill_fp8.cu
+index 85dbf19..b6a3742 100644
+--- a/zig/kernels/cuda/moe_prefill_fp8.cu
++++ b/zig/kernels/cuda/moe_prefill_fp8.cu
+@@ -28,12 +28,14 @@ __device__ __forceinline__ int cdiv(int a, int b) { return (a + b - 1) / b; }
+ //   members[e * maxm + j]  the j-th routed slot of expert e (int32, group_place's output; slot index p)
+ //   wts[p]      the routing weight of slot p (fp32 [rows * slots])
+ // Writes, for every expert, the sorted token id (p / slots) and fp16 weight, then per expert the
+-// kMt1Fp8-row gate/up items for experts < split and the same for experts >= split (the shared expert's
+-// K differs), each group with its own item arrays and ctrl. The token/weight offsets are the global
+-// sorted offsets (the shared expert is last, so the two groups' rows are contiguous).
++// mt1-row gate/up items for experts < split and the same for experts >= split (the shared expert's
++// K differs), each group with its own item arrays and ctrl. mt1 is 64 (TF_DS_MOE_FP8_WIDE unset) or 96
++// (wide, one trellis decode per 96-row expert); the item arrays are sized for 64 so either fits.
++// The token/weight offsets are the global sorted offsets (the shared expert is last, so the two groups'
++// rows are contiguous).
+ extern "C" __global__ void __launch_bounds__(1024)
+ tf_moe_fp8_prep(const int* __restrict__ pick, const float* __restrict__ wts,
+-                int p, int slots, int n_exp, int split,
++                int p, int slots, int n_exp, int split, int mt1,
+                 int* __restrict__ tok, __half* __restrict__ w16,
+                 int4* __restrict__ items1r, int4* __restrict__ items2r, int* __restrict__ ctrlr,
+                 int4* __restrict__ items1s, int4* __restrict__ items2s, int* __restrict__ ctrls)
+@@ -68,13 +70,13 @@ tf_moe_fp8_prep(const int* __restrict__ pick, const float* __restrict__ wts,
+             const int n = cnt[e];
+             const int base = off[e];
+             const bool routed = e < split;
+-            const int n1 = cdiv(n, kMt1Fp8);
++            const int n1 = cdiv(n, mt1);
+             const int n2 = cdiv(n, kMt2Fp8);
+             int4* it1 = routed ? items1r : items1s;
+             int4* it2 = routed ? items2r : items2s;
+             int& at1 = routed ? i1r : i1s;
+             int& at2 = routed ? i2r : i2s;
+-            for (int c = 0; c < n1; ++c) it1[at1++] = make_int4(e, base + c * kMt1Fp8, min(kMt1Fp8, n - c * kMt1Fp8), 0);
++            for (int c = 0; c < n1; ++c) it1[at1++] = make_int4(e, base + c * mt1, min(mt1, n - c * mt1), 0);
+             for (int c = 0; c < n2; ++c) it2[at2++] = make_int4(e, base + c * kMt2Fp8, min(kMt2Fp8, n - c * kMt2Fp8), 0);
+         }
+         ctrlr[kCtrlItems1] = i1r;
+@@ -166,16 +168,21 @@ tf_moe_fp8_compare(const float* __restrict__ a, const float* __restrict__ b, lon
+ 
+ // ------------------------------------------------------------------------------------ instantiations
+ // The engine launches these by these exact mangled names (moe_prefill_fp8.zig).
+-#define GU_FP8_ST(K, S) template __global__ void dsv41_tc::gu_kernel_fp8<K, S, true, true>( \
++#define GU_FP8_MT(K, MT, S, SLAB, MINB) template __global__ void dsv41_tc::gu_kernel_fp8<K, MT, S, SLAB, MINB, true, true>( \
+     const void*, int, int, int, Tables, const int*, const int4*, int*, void*, float*, float, \
+     uint8_t*, float*);
+-GU_FP8_ST(2, 3)
+-GU_FP8_ST(3, 3)
+-GU_FP8_ST(4, 3)
+-GU_FP8_ST(5, 3)
+-// TF_DS_MOE_FP8_TUNE=1: K=2 4-stage (deeper pipeline, 2 CTAs/SM) and K=5 2-stage (2 CTAs/SM, was 1 at 3 stages).
+-GU_FP8_ST(2, 4)
+-GU_FP8_ST(5, 2)
++// served shape (MT=64, 3 stages, 2 CTAs/SM) and the 0077 tune instantiations
++GU_FP8_MT(2, 64, 3, 32, 2)
++GU_FP8_MT(3, 64, 3, 32, 2)
++GU_FP8_MT(4, 64, 3, 32, 2)
++GU_FP8_MT(5, 64, 3, 32, 2)
++GU_FP8_MT(2, 64, 4, 32, 2)
++GU_FP8_MT(5, 64, 2, 32, 2)
++// TF_DS_MOE_FP8_WIDE=1: MT=96, 2 stages, 20-item slab, 1 CTA/SM; one trellis decode per 96-row expert
++GU_FP8_MT(2, 96, 2, 20, 1)
++GU_FP8_MT(3, 96, 2, 20, 1)
++GU_FP8_MT(4, 96, 2, 20, 1)
++GU_FP8_MT(5, 96, 2, 20, 1)
+ 
+ #define DN_FP8(K) template __global__ void dsv41_tc::dn_kernel_fp8<K, false>( \
+     int, int, int, Tables, const int*, const half*, const int4*, int*, const uint8_t*, const float*, void*);
+diff --git a/zig/kernels/cuda/moe_prefill_fp8.cuh b/zig/kernels/cuda/moe_prefill_fp8.cuh
+index 6995daa..a7c7ccf 100644
+--- a/zig/kernels/cuda/moe_prefill_fp8.cuh
++++ b/zig/kernels/cuda/moe_prefill_fp8.cuh
+@@ -706,6 +706,14 @@ __host__ __device__ constexpr int gu_fp8_smem_bytes(int kg) { return kGuFp8A + k
+ // K=2 goes 3 -> 4 stages (still 2 CTAs), K=5 goes 3 -> 2 stages (55,312 B at 3 stages is 1 CTA/SM).
+ template <int STAGES>
+ __host__ __device__ constexpr int gu_fp8_smem_bytes_st(int kg) { return STAGES * kGuFp8StageA + STAGES * gu_fp8_stage_b(kg) + 16; }
++// Wide-shape gate+up smem: max(pipeline stages, the two-half epilogue tile) + s_unit. MT=96, 2 stages is
++// 52,240 B (one CTA/SM; the epilogue dominates); MT=128, 2 stages is 69,632 B.
++template <int MT, int STAGES>
++__host__ __device__ constexpr int gu_fp8_smem_mt(int kg) {
++    const int data = STAGES * (2 * MT * 64 + gu_fp8_stage_b(kg));
++    const int epi = MT * kCpitch * 4;
++    return (data > epi ? data : epi) + 16;
++}
+ __host__ __device__ constexpr int dn_fp8_stage_b(int kd) { return 4 * 8 * 32 * kd; }
+ __host__ __device__ constexpr int dn_fp8_meta_off(int kd)
+ {
+@@ -724,6 +732,8 @@ static_assert(2 * (kMt1Fp8 / 2) * kCpitch * 4 <= kGuFp8A + kGuFp8Stages * gu_fp8
+ static_assert(gu_fp8_smem_bytes(4) <= 50176, "sm_12x: 2 CTAs/SM fp8 gu smem budget");
+ static_assert(gu_fp8_smem_bytes_st<4>(2) <= 50176, "sm_12x: tuned K=2 4-stage fp8 gu must fit 2 CTAs/SM");
+ static_assert(gu_fp8_smem_bytes_st<2>(5) <= 50176, "sm_12x: tuned K=5 2-stage fp8 gu must fit 2 CTAs/SM");
++static_assert(gu_fp8_smem_mt<96, 2>(5) <= 101376, "sm_12x: wide MT=96 2-stage fp8 gu must fit one CTA/SM");
++static_assert(gu_fp8_smem_mt<128, 2>(5) <= 101376, "sm_12x: wide MT=128 2-stage fp8 gu must fit one CTA/SM");
+ static_assert(dn_fp8_smem_bytes(4, 9) <= 50176, "sm_12x: 2 CTAs/SM fp8 dn smem budget (inter=1152)");
+ 
+ // 64-byte FP8 half-k-block row tile (4 x 16B chunks), XOR-swizzled by (r >> 1) & 3 for conflict-free ldmatrix.
+@@ -838,14 +848,21 @@ __device__ __forceinline__ uint32_t had_hf_pre_fp8_fixed(half2 x01, half2 x23, h
+     return perm_a_16(v, lane);
+ }
+ 
+-// Fused gate+up k64 FP8 unit (64 rows x 128 cols, zero per-kb rescale). STAGES is 3 by default; the tuned
+-// instantiations use 4 (K=2, deeper pipeline at the same 2 CTAs/SM) and 2 (K=5, 2 CTAs/SM instead of 1).
+-template <int KG, int STAGES, bool A2_FP8>
++// Fused gate+up FP8 unit (MT rows x 128 cols, zero per-kb rescale). MT=64 with 3 stages is the served
++// shape (2 CTAs/SM); the wide shape is MT=96 with 2 stages and 1 CTA/SM (fewer weight bytes per row).
++template <int KG, int MT, int STAGES, bool A2_FP8>
+ __device__ __forceinline__ void gu_unit_fp8(const uint8_t* __restrict__ x_rot_slot,
+                                             const float* __restrict__ x_scale_slot, int hidden, int inter, int slots,
+                                             const Tables& tb, void* __restrict__ a2, float* __restrict__ a2_scale,
+                                             float limit, char* smem, int e, int row0, int nrows, int col0)
+ {
++    constexpr int kTiles = MT / 16;
++    constexpr int kHalfTiles = (kTiles + 1) / 2;           // 4/2 = 2 (MT=64), 6/3 = 2 (MT=96), 8/4 = 2 (MT=128)
++    constexpr int kHalfRows = kHalfTiles * 16;
++    constexpr int kHalves = (kTiles + kHalfTiles - 1) / kHalfTiles;
++    constexpr int kRowsW = kHalfRows / 8;                 // epilogue rows per warp (8 warps)
++    static_assert(kRowsW * 8 == kHalfRows, "epilogue half must divide the 8 warps");
++    static_assert(kHalves == 2, "epilogue assumes two halves");
+     constexpr int kTileB = 32 * KG;
+     constexpr int kRowB = 8 * kTileB;
+     constexpr int kStageB = 8 * kRowB;            // 2 matrices x 4 k16 rows
+@@ -861,17 +878,17 @@ __device__ __forceinline__ void gu_unit_fp8(const uint8_t* __restrict__ x_rot_sl
+     const uint16_t* __restrict__ wg = tb.gate_trellis[e];
+     const uint16_t* __restrict__ wu = tb.up_trellis[e];
+     char* sA = smem;
+-    char* sB = smem + STAGES * kGuFp8StageA;
++    char* sB = smem + STAGES * (2 * MT * 64);
+ 
+     auto load_ab = [&](int hk, int st) {
+-        char* a_dst = sA + st * kGuFp8StageA;
++        char* a_dst = sA + st * (2 * MT * 64);
+         #pragma unroll
+-        for (int q = threadIdx.x; q < 2 * kMt1Fp8 * 4; q += kThreads) {
+-            const int proj = q >> 8;
+-            const int r = (q >> 2) & 63;
++        for (int q = threadIdx.x; q < 2 * MT * 4; q += kThreads) {
++            const int proj = q / (MT * 4);
++            const int r = (q >> 2) % MT;
+             const int c = q & 3;
+-            if (r < nrows) cp_async(a_dst + proj * (kMt1Fp8 * 64) + a_off_fp8_hk(r, c),
+-                                    x_rot_slot + ((size_t) proj * kMt1Fp8 + r) * hidden + hk * 64 + c * 16);
++            if (r < nrows) cp_async(a_dst + proj * (MT * 64) + a_off_fp8_hk(r, c),
++                                    x_rot_slot + ((size_t) proj * MT + r) * hidden + hk * 64 + c * 16);
+         }
+         char* b_dst = sB + st * kStageB;
+         for (int q = threadIdx.x; q < kChunksB; q += kThreads) {
+@@ -883,10 +900,10 @@ __device__ __forceinline__ void gu_unit_fp8(const uint8_t* __restrict__ x_rot_sl
+         }
+     };
+ 
+-    FragC cg[4][2];
+-    FragC cu[4][2];
++    FragC cg[kTiles][2];
++    FragC cu[kTiles][2];
+     #pragma unroll
+-    for (int mb = 0; mb < 4; ++mb) {
++    for (int mb = 0; mb < kTiles; ++mb) {
+         cg[mb][0] = {};
+         cg[mb][1] = {};
+         cu[mb][0] = {};
+@@ -905,8 +922,8 @@ __device__ __forceinline__ void gu_unit_fp8(const uint8_t* __restrict__ x_rot_sl
+         cp_async_wait<STAGES - 1>();
+         __syncthreads();
+         const int st = hk % STAGES;
+-        const char* ag = sA + st * kGuFp8StageA;
+-        const char* au = ag + kMt1Fp8 * 64;
++        const char* ag = sA + st * (2 * MT * 64);
++        const char* au = ag + MT * 64;
+         const char* bst = sB + st * kStageB;
+         #pragma unroll
+         for (int k32 = 0; k32 < 2; ++k32) {
+@@ -931,7 +948,7 @@ __device__ __forceinline__ void gu_unit_fp8(const uint8_t* __restrict__ x_rot_sl
+             const uint32_t du1_1 = pack_fragb_e4m3(bu1_hi);
+ 
+             #pragma unroll
+-            for (int mb = 0; mb < 4; ++mb) {
++            for (int mb = 0; mb < kTiles; ++mb) {
+                 if (mb < mblocks) {
+                     const int off = a_off_fp8_hk(mb * 16 + (lane & 15), 2 * k32 + (lane >> 4));
+                     uint32_t fg[4], fu[4];
+@@ -948,12 +965,11 @@ __device__ __forceinline__ void gu_unit_fp8(const uint8_t* __restrict__ x_rot_sl
+     }
+     cp_async_wait<0>();
+ 
+-    // Epilogue: 2 x 32-row halves reusing 34.8 KiB smem; apply per-row x_scale once.
+-    constexpr int kHalfRows = kMt1Fp8 / 2;
++    // Epilogue: two halves of kHalfRows rows reusing smem; apply per-row x_scale once.
+     float* Cg = reinterpret_cast<float*>(smem);
+     float* Cu = Cg + kHalfRows * kCpitch;
+     const float* __restrict__ sc_g_ptr = x_scale_slot;
+-    const float* __restrict__ sc_u_ptr = x_scale_slot + kMt1Fp8;
++    const float* __restrict__ sc_u_ptr = x_scale_slot + MT;
+     const half* __restrict__ svh_g = tb.gate_svh[e];
+     const half* __restrict__ svh_u = tb.up_svh[e];
+     const half* __restrict__ suh_d = tb.down_suh[e];
+@@ -961,11 +977,11 @@ __device__ __forceinline__ void gu_unit_fp8(const uint8_t* __restrict__ x_rot_sl
+     const half4 sd = ld_half4(suh_d + cb);
+ 
+     #pragma unroll
+-    for (int hm = 0; hm < 2; ++hm) {
++    for (int hm = 0; hm < kHalves; ++hm) {
+         if (hm) __syncthreads();
+         #pragma unroll
+-        for (int dm = 0; dm < 2; ++dm) {
+-            const int mb = hm * 2 + dm;
++        for (int dm = 0; dm < kHalfTiles; ++dm) {
++            const int mb = hm * kHalfTiles + dm;
+             if (mb < mblocks) {
+                 const int r_abs = mb * 16 + (lane >> 2);
+                 const int r0 = dm * 16 + (lane >> 2);
+@@ -984,12 +1000,12 @@ __device__ __forceinline__ void gu_unit_fp8(const uint8_t* __restrict__ x_rot_sl
+             }
+         }
+         __syncthreads();
+-        const int rbase = hm * 32 + 4 * warp;
+-        const int wr = __any_sync(0xffffffffu, rbase < nrows) ? 4 : 0;
++        const int rbase = hm * kHalfRows + kRowsW * warp;
++        const int wr = __any_sync(0xffffffffu, rbase < nrows) ? kRowsW : 0;
+         #pragma unroll 2
+         for (int i = 0; i < wr; ++i) {
+-            const int rl = 4 * warp + i;
+-            const int r = hm * 32 + rl;
++            const int rl = kRowsW * warp + i;
++            const int r = hm * kHalfRows + rl;
+             float4 g = had_ff_post(*reinterpret_cast<const float4*>(Cg + rl * kCpitch + 4 * lane), svh_g + cb, lane);
+             float4 u = had_ff_post(*reinterpret_cast<const float4*>(Cu + rl * kCpitch + 4 * lane), svh_u + cb, lane);
+             half2 a01 = __floats2half2_rn(silu_mul(g.x, u.x, limit), silu_mul(g.y, u.y, limit));
+@@ -1008,15 +1024,18 @@ __device__ __forceinline__ void gu_unit_fp8(const uint8_t* __restrict__ x_rot_sl
+     __syncthreads();
+ }
+ 
+-template <int KG, int STAGES, bool BF16, bool A2_FP8>
+-__global__ void __launch_bounds__(kThreads, 2)
++template <int KG, int MT, int STAGES, int SLAB, int MINB, bool BF16, bool A2_FP8>
++__global__ void __launch_bounds__(kThreads, MINB)
+ gu_kernel_fp8(const void* __restrict__ x, int hidden, int inter, int slots, Tables tb,
+               const int* __restrict__ token_sorted, const int4* __restrict__ items, int* __restrict__ ctrl,
+               void* __restrict__ a2, float* __restrict__ a2_scale, float limit,
+               uint8_t* __restrict__ x_rot, float* __restrict__ x_scale)
+ {
+     extern __shared__ __align__(16) char smem[];
+-    int* s_unit = reinterpret_cast<int*>(smem + STAGES * kGuFp8StageA + STAGES * gu_fp8_stage_b(KG));
++    constexpr int kData = STAGES * (2 * MT * 64 + gu_fp8_stage_b(KG));
++    constexpr int kEpi = MT * kCpitch * 4;
++    constexpr int kMeta = kData > kEpi ? kData : kEpi;
++    int* s_unit = reinterpret_cast<int*>(smem + kMeta);
+     const int lane = threadIdx.x & 31;
+     const int warp = threadIdx.x >> 5;
+     const int kblocks = hidden / kKb;
+@@ -1024,22 +1043,22 @@ gu_kernel_fp8(const void* __restrict__ x, int hidden, int inter, int slots, Tabl
+     const int n_items = ctrl[kCtrlItems1];
+     auto grid = cooperative_groups::this_grid();
+ 
+-    for (int base = 0; base < n_items; base += kSlabItemsFp8) {
+-        const int n_slab = min(kSlabItemsFp8, n_items - base);
++    for (int base = 0; base < n_items; base += SLAB) {
++        const int n_slab = min(SLAB, n_items - base);
+         // Phase A: 1 warp per (slot, row): Pass 1 Cauchy-Schwarz L2 upper bound (zero Hadamards),
+-        // Pass 2 single Hadamard + per-row FP8 quant + perm_a_16 into 20 MiB L2-resident x_rot.
+-        const int total_warps = n_slab * kMt1Fp8;
++        // Pass 2 single Hadamard + per-row FP8 quant + perm_a_16 into the L2-resident x_rot slab.
++        const int total_warps = n_slab * MT;
+         const int warp_gid = blockIdx.x * 8 + warp;
+         const int warp_stride = gridDim.x * 8;
+         for (int w = warp_gid; w < total_warps; w += warp_stride) {
+-            const int slot = w / kMt1Fp8;
+-            const int r = w - slot * kMt1Fp8;
++            const int slot = w / MT;
++            const int r = w - slot * MT;
+             const int4 it = items[base + slot];
+             const int e = it.x;
+             const int row0 = it.y;
+             const int nrows = it.z;
+-            float* sc_dst_g = x_scale + (slot * 2 + 0) * kMt1Fp8;
+-            float* sc_dst_u = x_scale + (slot * 2 + 1) * kMt1Fp8;
++            float* sc_dst_g = x_scale + (slot * 2 + 0) * MT;
++            float* sc_dst_u = x_scale + (slot * 2 + 1) * MT;
+             if (r >= nrows) {
+                 if (lane == 0) {
+                     sc_dst_g[r] = 1.0f;
+@@ -1086,8 +1105,8 @@ gu_kernel_fp8(const void* __restrict__ x, int hidden, int inter, int slots, Tabl
+                 sc_dst_g[r] = sc_g;
+                 sc_dst_u[r] = sc_u;
+             }
+-            uint8_t* dst_g = x_rot + ((size_t) (slot * 2 + 0) * kMt1Fp8 + r) * hidden;
+-            uint8_t* dst_u = x_rot + ((size_t) (slot * 2 + 1) * kMt1Fp8 + r) * hidden;
++            uint8_t* dst_g = x_rot + ((size_t) (slot * 2 + 0) * MT + r) * hidden;
++            uint8_t* dst_u = x_rot + ((size_t) (slot * 2 + 1) * MT + r) * hidden;
+             for (int kb = 0; kb < kblocks; ++kb) {
+                 const int off = kb * kKb + 4 * lane;
+                 const uint2 raw = __ldg(reinterpret_cast<const uint2*>(x_row + off * 2));
+@@ -1111,9 +1130,9 @@ gu_kernel_fp8(const void* __restrict__ x, int hidden, int inter, int slots, Tabl
+             const int slot = (n_slab - 1) - (u / nt);  // LIFO order: start with hottest slots just written by Phase A
+             const int j = u % nt;
+             const int4 it = items[base + slot];
+-            const uint8_t* x_slot = x_rot + (size_t) slot * 2 * kMt1Fp8 * hidden;
+-            const float* sc_slot = x_scale + (size_t) slot * 2 * kMt1Fp8;
+-            gu_unit_fp8<KG, STAGES, A2_FP8>(x_slot, sc_slot, hidden, inter, slots, tb, a2, a2_scale, limit, smem,
++            const uint8_t* x_slot = x_rot + (size_t) slot * 2 * MT * hidden;
++            const float* sc_slot = x_scale + (size_t) slot * 2 * MT;
++            gu_unit_fp8<KG, MT, STAGES, A2_FP8>(x_slot, sc_slot, hidden, inter, slots, tb, a2, a2_scale, limit, smem,
+                                     it.x, it.y, it.z, j * 128);
+         }
+         grid.sync();
+diff --git a/zig/src/families/dsv41/moe_prefill_fp8.zig b/zig/src/families/dsv41/moe_prefill_fp8.zig
+index bc4fb01..a2ca960 100644
+--- a/zig/src/families/dsv41/moe_prefill_fp8.zig
++++ b/zig/src/families/dsv41/moe_prefill_fp8.zig
+@@ -117,6 +117,9 @@ const State = struct {
+     compare: cuda.Function,
+     gu: [4]cuda.Function, // K = 2..5
+     gu_stages: [4]u8 = .{ 3, 3, 3, 3 },
++    mt: u8 = 64, // gate/up rows per work item; 96 with TF_DS_MOE_FP8_WIDE=1
++    slab: u8 = 32, // work items staged in x_rot at once
++
+     dn: [4]cuda.Function,
+     sms: u32,
+     cap_rows: usize = 0,
+@@ -160,8 +163,10 @@ fn disarm(reason: []const u8) void {
+     armed_state = false;
+ }
+ 
+-fn smemGu(k: u8, stages: u8) u32 {
+-    return @as(u32, stages) * 2 * kMt1Fp8 * 64 + @as(u32, stages) * (2 * 4 * 8 * 32 * @as(u32, k)) + 16;
++fn smemGu(k: u8, stages: u8, mt: u8) u32 {
++    const data = @as(u32, stages) * (2 * @as(u32, mt) * 64 + (2 * 4 * 8 * 32 * @as(u32, k)));
++    const epi = @as(u32, mt) * 136 * 4;
++    return @max(data, epi) + 16;
+ }
+ 
+ fn smemDn(k: u8, kblocks: u32) u32 {
+@@ -182,8 +187,8 @@ fn buildState(d: *const cuda.Driver) !void {
+     var v: c_int = 0;
+     try d.check(d.api.cuDeviceGetAttribute(&v, .multiprocessor_count, 0), "cuDeviceGetAttribute");
+     const S = struct {
+-        fn guName(comptime k: u8, comptime stages: u8) [:0]const u8 {
+-            return std.fmt.comptimePrint("_ZN8dsv41_tc13gu_kernel_fp8ILi{d}ELi{d}ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_", .{ k, stages });
++        fn guName(comptime k: u8, comptime mt: u8, comptime stages: u8, comptime slab: u8, comptime minb: u8) [:0]const u8 {
++            return std.fmt.comptimePrint("_ZN8dsv41_tc13gu_kernel_fp8ILi{d}ELi{d}ELi{d}ELi{d}ELi{d}ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_", .{ k, mt, stages, slab, minb });
+         }
+         fn dnName(comptime k: u8) [:0]const u8 {
+             return std.fmt.comptimePrint("_ZN8dsv41_tc13dn_kernel_fp8ILi{d}ELb0EEEviiiNS_6TablesEPKiPK6__halfPK4int4PiPKhPKfPv", .{k});
+@@ -195,29 +200,41 @@ fn buildState(d: *const cuda.Driver) !void {
+         .prep = try m.function("tf_moe_fp8_prep"),
+         .tables = try m.function("tf_moe_fp8_tables"),
+         .compare = try m.function("tf_moe_fp8_compare"),
+-        .gu = .{ try m.function(S.guName(2, 3)), try m.function(S.guName(3, 3)), try m.function(S.guName(4, 3)), try m.function(S.guName(5, 3)) },
++        .gu = .{ try m.function(S.guName(2, 64, 3, 32, 2)), try m.function(S.guName(3, 64, 3, 32, 2)), try m.function(S.guName(4, 64, 3, 32, 2)), try m.function(S.guName(5, 64, 3, 32, 2)) },
+         .dn = .{ try m.function(S.dnName(2)), try m.function(S.dnName(3)), try m.function(S.dnName(4)), try m.function(S.dnName(5)) },
+         .sms = @intCast(v),
+         .verify_left = envU32("TF_DS_MOE_PREFILL_FP8_VERIFY", default_verify),
+     };
+-    const mask = tuneMask();
+-    if (mask & 1 != 0) {
+-        state.?.gu[0] = try m.function(S.guName(2, 4));
+-        state.?.gu_stages[0] = 4;
+-    }
+-    if (mask & 2 != 0) {
+-        state.?.gu[3] = try m.function(S.guName(5, 2));
+-        state.?.gu_stages[3] = 2;
+-    }
+-    if (mask != 0) {
+-        std.log.info("dsv41: moe fp8 tune={d}: K=2 stages={d} (smem {d} B), K=5 stages={d} (smem {d} B)", .{
+-            mask,
+-            state.?.gu_stages[0],
+-            smemGu(2, state.?.gu_stages[0]),
+-            state.?.gu_stages[3],
+-            smemGu(5, state.?.gu_stages[3]),
+-        });
++    if (envFlag("TF_DS_MOE_FP8_WIDE")) {
++        state.?.mt = 96;
++        state.?.slab = 20;
++        state.?.gu_stages = .{ 2, 2, 2, 2 };
++        state.?.gu = .{
++            try m.function(S.guName(2, 96, 2, 20, 1)),
++            try m.function(S.guName(3, 96, 2, 20, 1)),
++            try m.function(S.guName(4, 96, 2, 20, 1)),
++            try m.function(S.guName(5, 96, 2, 20, 1)),
++        };
++    } else {
++        const mask = tuneMask();
++        if (mask & 1 != 0) {
++            state.?.gu[0] = try m.function(S.guName(2, 64, 4, 32, 2));
++            state.?.gu_stages[0] = 4;
++        }
++        if (mask & 2 != 0) {
++            state.?.gu[3] = try m.function(S.guName(5, 64, 2, 32, 2));
++            state.?.gu_stages[3] = 2;
++        }
+     }
++    std.log.info("dsv41: moe fp8 shape: mt={d} slab={d} stages={d}/{d}/{d}/{d} wide={d}", .{
++        state.?.mt,
++        state.?.slab,
++        state.?.gu_stages[0],
++        state.?.gu_stages[1],
++        state.?.gu_stages[2],
++        state.?.gu_stages[3],
++        @intFromBool(envFlag("TF_DS_MOE_FP8_WIDE")),
++    });
+ }
+ 
+ fn freeBuffers(S: *State) void {
+@@ -281,7 +298,7 @@ const Tables = extern struct {
+ 
+ fn launchGu(S: *State, s: cuda.Stream, k: u8, x: u64, d: u32, i: u32, slots: u32, tb: Tables, tok: u64, items: u64, ctrl: u64, a2: u64, a2s: u64, limit: f32) !void {
+     const f = S.gu[k - 2];
+-    const smem = smemGu(k, S.gu_stages[k - 2]);
++    const smem = smemGu(k, S.gu_stages[k - 2], S.mt);
+     try f.setAttribute(.max_dynamic_shared_size_bytes, @intCast(smem));
+     const occ = try f.occupancy(kThreads, @intCast(smem));
+     const grid: u32 = @max(occ, 1) * S.sms;
+@@ -394,6 +411,7 @@ fn runInner(S: *State, ex: weights.Experts, s: cuda.Stream, x: u64, pick: u64, w
+         a.add(@as(c_int, @intCast(slots)));
+         a.add(@as(c_int, @intCast(e)));
+         a.add(@as(c_int, @intCast(pl.split)));
++        a.add(@as(c_int, @intCast(S.mt)));
+         a.add(S.tok.ptr);
+         a.add(S.w16.ptr);
+         a.add(S.i1r.ptr);
