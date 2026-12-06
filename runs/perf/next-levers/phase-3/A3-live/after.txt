@@ -1,0 +1,6 @@
+== head free after ==
+               total        used        free      shared  buff/cache   available
+Mem:           121Gi       112Gi       4.0Gi       243Mi       7.0Gi       9.6Gi
+== worker free after ==
+               total        used        free      shared  buff/cache   available
+Mem:           121Gi       111Gi       5.2Gi       243Mi       7.4Gi        10Gi

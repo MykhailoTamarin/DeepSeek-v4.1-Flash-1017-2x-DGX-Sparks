@@ -1,0 +1,41 @@
+[prefill]
+  prefill prompt      82 (cached 0) ttft    0.20s prefill    402.7 tok/s | out    1 decode    n/a tok/s
+  prefill prompt      85 (cached 0) ttft    0.20s prefill    417.0 tok/s | out    1 decode    n/a tok/s
+  prefill prompt      80 (cached 0) ttft    0.19s prefill    410.7 tok/s | out    1 decode    n/a tok/s
+  prefill prompt      81 (cached 0) ttft    0.20s prefill    405.1 tok/s | out    1 decode    n/a tok/s
+  prefill prompt      79 (cached 0) ttft    0.20s prefill    404.3 tok/s | out    1 decode    n/a tok/s
+  prefill prompt      77 (cached 0) ttft    0.19s prefill    397.5 tok/s | out    1 decode    n/a tok/s
+  prefill prompt      84 (cached 0) ttft    0.20s prefill    410.1 tok/s | out    1 decode    n/a tok/s
+  prefill prompt      84 (cached 0) ttft    0.21s prefill    408.7 tok/s | out    1 decode    n/a tok/s
+  prefill prompt      87 (cached 0) ttft    0.21s prefill    420.7 tok/s | out    1 decode    n/a tok/s
+  prefill prompt      80 (cached 0) ttft    0.19s prefill    416.2 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     115 (cached 0) ttft    0.24s prefill    473.2 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     111 (cached 0) ttft    0.23s prefill    482.1 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     110 (cached 0) ttft    0.23s prefill    472.5 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     120 (cached 0) ttft    0.25s prefill    485.5 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     115 (cached 0) ttft    0.24s prefill    481.7 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     107 (cached 0) ttft    0.23s prefill    467.4 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     112 (cached 0) ttft    0.24s prefill    471.9 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     111 (cached 0) ttft    0.23s prefill    486.0 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     113 (cached 0) ttft    0.24s prefill    465.5 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     107 (cached 0) ttft    0.23s prefill    463.8 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     141 (cached 0) ttft    0.27s prefill    531.1 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     138 (cached 0) ttft    0.25s prefill    541.4 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     144 (cached 0) ttft    0.25s prefill    566.1 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     140 (cached 0) ttft    0.25s prefill    550.5 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     140 (cached 0) ttft    0.26s prefill    541.1 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     144 (cached 0) ttft    0.25s prefill    569.6 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     136 (cached 0) ttft    0.25s prefill    534.5 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     137 (cached 0) ttft    0.25s prefill    545.5 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     137 (cached 0) ttft    0.25s prefill    538.0 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     146 (cached 0) ttft    0.26s prefill    572.0 tok/s | out    1 decode    n/a tok/s
+
+summary (medians):
+  prefill.64.ttft_s                    0.2
+  prefill.64.tok_s                     409.39
+  prefill.100.ttft_s                   0.24
+  prefill.100.tok_s                    472.81
+  prefill.128.ttft_s                   0.25
+  prefill.128.tok_s                    543.44
+  errors                               0
+wrote runs/perf/next-levers/phase-3/A2-base/ttft.json

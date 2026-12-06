@@ -1,0 +1,9 @@
+[needle]
+  needle  prompt  125573 (cached 0) ttft   47.81s prefill   2626.7 tok/s | out    9 decode   56.4 tok/s depth 0.6 CORRECT
+
+summary (medians):
+  needle.131072.correct                1/1
+  needle.131072.actual_prompt_tokens   125573
+  needle.131072.ttft_s                 47.81
+  errors                               0
+wrote runs/perf/next-levers/phase-3/A3-live/needle.json

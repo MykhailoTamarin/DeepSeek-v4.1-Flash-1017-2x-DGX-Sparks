@@ -1,0 +1,35 @@
+[decode]
+  decode  prompt      37 (cached 0) ttft    0.17s prefill    220.7 tok/s | out  256 decode   59.7 tok/s
+  decode  prompt      37 (cached 0) ttft    0.16s prefill    231.9 tok/s | out  256 decode   59.6 tok/s
+  decode  prompt      37 (cached 0) ttft    0.15s prefill    244.9 tok/s | out  256 decode   57.5 tok/s
+  decode  prompt      37 (cached 0) ttft    0.15s prefill    244.2 tok/s | out  256 decode   62.3 tok/s
+  decode  prompt      37 (cached 0) ttft    0.15s prefill    247.4 tok/s | out  256 decode   63.2 tok/s
+[multi]
+  multi x1 rep0: aggregate 61.9 tok/s, mean per-stream 61.9, errors 0
+  multi x1 rep1: aggregate 58.1 tok/s, mean per-stream 58.1, errors 0
+  multi x1 rep2: aggregate 60.7 tok/s, mean per-stream 60.7, errors 0
+  multi x1 rep3: aggregate 60.8 tok/s, mean per-stream 60.8, errors 0
+  multi x1 rep4: aggregate 56.3 tok/s, mean per-stream 56.3, errors 0
+  multi x2 rep0: aggregate 89.1 tok/s, mean per-stream 46.0, errors 0
+  multi x2 rep1: aggregate 91.7 tok/s, mean per-stream 46.8, errors 0
+  multi x2 rep2: aggregate 86.1 tok/s, mean per-stream 45.4, errors 0
+  multi x2 rep3: aggregate 85.7 tok/s, mean per-stream 43.8, errors 0
+  multi x2 rep4: aggregate 91.8 tok/s, mean per-stream 47.0, errors 0
+  multi x4 rep0: aggregate 114.9 tok/s, mean per-stream 30.5, errors 0
+  multi x4 rep1: aggregate 125.4 tok/s, mean per-stream 33.2, errors 0
+  multi x4 rep2: aggregate 119.9 tok/s, mean per-stream 32.1, errors 0
+  multi x4 rep3: aggregate 115.1 tok/s, mean per-stream 30.3, errors 0
+  multi x4 rep4: aggregate 120.4 tok/s, mean per-stream 31.9, errors 0
+
+summary (medians):
+  decode.tok_s                         59.7
+  decode.ttft_s                        0.15
+  decode.accepted_over_drafted         None
+  multi.1.aggregate_tok_s              60.69
+  multi.1.per_stream_tok_s             60.69
+  multi.2.aggregate_tok_s              89.13
+  multi.2.per_stream_tok_s             45.96
+  multi.4.aggregate_tok_s              119.92
+  multi.4.per_stream_tok_s             31.88
+  errors                               0
+wrote runs/perf/next-levers/phase-3/A1-base/decode.json

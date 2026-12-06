@@ -1,0 +1,35 @@
+[decode]
+  decode  prompt      36 (cached 0) ttft    0.16s prefill    219.0 tok/s | out  256 decode   55.9 tok/s
+  decode  prompt      36 (cached 0) ttft    0.15s prefill    233.5 tok/s | out  256 decode   58.4 tok/s
+  decode  prompt      36 (cached 0) ttft    0.15s prefill    241.9 tok/s | out  256 decode   56.2 tok/s
+  decode  prompt      36 (cached 0) ttft    0.15s prefill    242.4 tok/s | out  256 decode   59.0 tok/s
+  decode  prompt      36 (cached 0) ttft    0.15s prefill    243.9 tok/s | out  256 decode   57.5 tok/s
+[multi]
+  multi x1 rep0: aggregate 54.7 tok/s, mean per-stream 54.7, errors 0
+  multi x1 rep1: aggregate 57.9 tok/s, mean per-stream 57.9, errors 0
+  multi x1 rep2: aggregate 56.4 tok/s, mean per-stream 56.4, errors 0
+  multi x1 rep3: aggregate 55.3 tok/s, mean per-stream 55.3, errors 0
+  multi x1 rep4: aggregate 55.8 tok/s, mean per-stream 55.8, errors 0
+  multi x2 rep0: aggregate 76.3 tok/s, mean per-stream 40.9, errors 0
+  multi x2 rep1: aggregate 77.3 tok/s, mean per-stream 41.4, errors 0
+  multi x2 rep2: aggregate 77.5 tok/s, mean per-stream 40.4, errors 0
+  multi x2 rep3: aggregate 68.4 tok/s, mean per-stream 39.9, errors 0
+  multi x2 rep4: aggregate 76.5 tok/s, mean per-stream 40.4, errors 0
+  multi x4 rep0: aggregate 85.9 tok/s, mean per-stream 26.8, errors 0
+  multi x4 rep1: aggregate 85.8 tok/s, mean per-stream 25.0, errors 0
+  multi x4 rep2: aggregate 94.4 tok/s, mean per-stream 24.3, errors 0
+  multi x4 rep3: aggregate 86.5 tok/s, mean per-stream 26.1, errors 0
+  multi x4 rep4: aggregate 90.4 tok/s, mean per-stream 23.2, errors 0
+
+summary (medians):
+  decode.tok_s                         57.5
+  decode.ttft_s                        0.15
+  decode.accepted_over_drafted         None
+  multi.1.aggregate_tok_s              55.78
+  multi.1.per_stream_tok_s             55.78
+  multi.2.aggregate_tok_s              76.47
+  multi.2.per_stream_tok_s             40.44
+  multi.4.aggregate_tok_s              86.51
+  multi.4.per_stream_tok_s             25.02
+  errors                               0
+wrote runs/perf/next-levers/phase-3/k4/decode.json
