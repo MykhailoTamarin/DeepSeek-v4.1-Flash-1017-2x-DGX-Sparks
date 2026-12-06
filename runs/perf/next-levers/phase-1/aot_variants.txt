@@ -1,0 +1,43 @@
+_index_score_rows 080891456c1acefc warps=1 ctas=1 dynamic_smem=8704 {'BN': 64, 'PACKED': 1, 'IH': 32, 'ID': 128, 'RB': 1, 'TREE': 1, 'KEYS': 1, 'HAS_TMAX': 1}
+_index_score_rows 12bb6916de54d9bc warps=1 ctas=1 dynamic_smem=8704 {'BN': 64, 'PACKED': 1, 'IH': 32, 'ID': 128, 'RB': 1, 'TREE': 1, 'KEYS': 1, 'HAS_TMAX': 1}
+_index_score_rows 142a77750b8762f2 warps=1 ctas=1 dynamic_smem=8704 {'BN': 64, 'PACKED': 1, 'IH': 32, 'ID': 128, 'RB': 1, 'TREE': 1, 'KEYS': 1, 'HAS_TMAX': 1}
+_index_score_rows 61e324b24318037a warps=1 ctas=1 dynamic_smem=8704 {'BN': 64, 'PACKED': 1, 'IH': 32, 'ID': 128, 'RB': 1, 'TREE': 1, 'KEYS': 0, 'HAS_TMAX': 0}
+_index_score_rows 6ab60cc3ab3241af warps=1 ctas=1 dynamic_smem=8704 {'BN': 64, 'PACKED': 1, 'IH': 32, 'ID': 128, 'RB': 1, 'TREE': 1, 'KEYS': 0, 'HAS_TMAX': 0}
+_index_score_rows 6adef2aec3bf0a8c warps=1 ctas=1 dynamic_smem=8704 {'BN': 64, 'PACKED': 1, 'IH': 32, 'ID': 128, 'RB': 1, 'TREE': 1, 'KEYS': 1, 'HAS_TMAX': 1}
+_index_score_rows 6cf7cf3b37d32ae8 warps=1 ctas=1 dynamic_smem=8704 {'BN': 64, 'PACKED': 1, 'IH': 32, 'ID': 128, 'RB': 1, 'TREE': 1, 'KEYS': 1, 'HAS_TMAX': 1}
+_index_score_rows 72cbccd5978943b7 warps=1 ctas=1 dynamic_smem=8704 {'BN': 64, 'PACKED': 1, 'IH': 32, 'ID': 128, 'RB': 1, 'TREE': 1, 'KEYS': 1, 'HAS_TMAX': 1}
+_index_score_rows 739ce7419dfdf57e warps=1 ctas=1 dynamic_smem=8704 {'BN': 64, 'PACKED': 1, 'IH': 32, 'ID': 128, 'RB': 1, 'TREE': 1, 'KEYS': 0, 'HAS_TMAX': 0}
+_index_score_rows 837472e24d9e463a warps=1 ctas=1 dynamic_smem=8704 {'BN': 64, 'PACKED': 1, 'IH': 32, 'ID': 128, 'RB': 1, 'TREE': 1, 'KEYS': 0, 'HAS_TMAX': 0}
+_index_score_rows 8d0b03599dbc8f8c warps=1 ctas=1 dynamic_smem=8704 {'BN': 64, 'PACKED': 1, 'IH': 32, 'ID': 128, 'RB': 1, 'TREE': 1, 'KEYS': 0, 'HAS_TMAX': 0}
+_index_score_rows 90a832261fa662a8 warps=1 ctas=1 dynamic_smem=8704 {'BN': 64, 'PACKED': 1, 'IH': 32, 'ID': 128, 'RB': 1, 'TREE': 1, 'KEYS': 0, 'HAS_TMAX': 0}
+_index_score_rows 9144a366893521c3 warps=1 ctas=1 dynamic_smem=8704 {'BN': 64, 'PACKED': 1, 'IH': 32, 'ID': 128, 'RB': 1, 'TREE': 1, 'KEYS': 0, 'HAS_TMAX': 0}
+_index_score_rows 9a847a94c0176ab4 warps=1 ctas=1 dynamic_smem=8704 {'BN': 64, 'PACKED': 1, 'IH': 32, 'ID': 128, 'RB': 1, 'TREE': 1, 'KEYS': 1, 'HAS_TMAX': 1}
+_index_score_rows ae856a972019fcbd warps=1 ctas=1 dynamic_smem=8704 {'BN': 64, 'PACKED': 1, 'IH': 32, 'ID': 128, 'RB': 1, 'TREE': 1, 'KEYS': 1, 'HAS_TMAX': 1}
+_index_score_rows afc56d51b8788c97 warps=1 ctas=1 dynamic_smem=8704 {'BN': 64, 'PACKED': 1, 'IH': 32, 'ID': 128, 'RB': 1, 'TREE': 1, 'KEYS': 1, 'HAS_TMAX': 1}
+_index_score_rows be2d90637413ed2c warps=1 ctas=1 dynamic_smem=8704 {'BN': 64, 'PACKED': 1, 'IH': 32, 'ID': 128, 'RB': 1, 'TREE': 1, 'KEYS': 1, 'HAS_TMAX': 1}
+_index_score_rows bf7aab320d4abc30 warps=1 ctas=1 dynamic_smem=8704 {'BN': 64, 'PACKED': 1, 'IH': 32, 'ID': 128, 'RB': 1, 'TREE': 1, 'KEYS': 0, 'HAS_TMAX': 0}
+_index_score_rows c309dba57b66c076 warps=1 ctas=1 dynamic_smem=8704 {'BN': 64, 'PACKED': 1, 'IH': 32, 'ID': 128, 'RB': 1, 'TREE': 1, 'KEYS': 0, 'HAS_TMAX': 0}
+_index_score_rows e27a84b6d5f997aa warps=1 ctas=1 dynamic_smem=8704 {'BN': 64, 'PACKED': 1, 'IH': 32, 'ID': 128, 'RB': 1, 'TREE': 1, 'KEYS': 1, 'HAS_TMAX': 1}
+_index_score_rows e3ead943889149d1 warps=1 ctas=1 dynamic_smem=8704 {'BN': 64, 'PACKED': 1, 'IH': 32, 'ID': 128, 'RB': 1, 'TREE': 1, 'KEYS': 0, 'HAS_TMAX': 0}
+_index_score_rows e578105bd3e6dd24 warps=1 ctas=1 dynamic_smem=8704 {'BN': 64, 'PACKED': 1, 'IH': 32, 'ID': 128, 'RB': 1, 'TREE': 1, 'KEYS': 1, 'HAS_TMAX': 1}
+_index_score_rows ee2ee030c8bafa90 warps=1 ctas=1 dynamic_smem=8704 {'BN': 64, 'PACKED': 1, 'IH': 32, 'ID': 128, 'RB': 1, 'TREE': 1, 'KEYS': 1, 'HAS_TMAX': 1}
+_sparse_attn_part 0351d1b5f7d82bce warps=4 ctas=1 dynamic_smem=50176 {'H': 32, 'HD': 512, 'HB': 16, 'WIN': 128, 'BN': 32, 'SPLITS': 8, 'NBLK': 4, 'FINAL': 0, 'RING': 1, 'HAS_COMP': 0, 'PACKED': 0, 'WPF': 1}
+_sparse_attn_part 03b08f427cc279ee warps=4 ctas=1 dynamic_smem=50176 {'H': 32, 'HD': 512, 'HB': 16, 'WIN': 128, 'BN': 32, 'SPLITS': 1, 'NBLK': 20, 'FINAL': 1, 'RING': 0, 'HAS_COMP': 1, 'PACKED': 1, 'WPF': 0}
+_sparse_attn_part 1366027f3da39c64 warps=4 ctas=1 dynamic_smem=50176 {'H': 32, 'HD': 512, 'HB': 16, 'WIN': 128, 'BN': 32, 'SPLITS': 8, 'NBLK': 20, 'FINAL': 0, 'RING': 1, 'HAS_COMP': 1, 'PACKED': 1, 'WPF': 1}
+_sparse_attn_part 1c6a318f1dd67fe5 warps=4 ctas=1 dynamic_smem=50176 {'H': 32, 'HD': 512, 'HB': 16, 'WIN': 128, 'BN': 32, 'SPLITS': 1, 'NBLK': 12, 'FINAL': 1, 'RING': 0, 'HAS_COMP': 1, 'PACKED': 1, 'WPF': 0}
+_sparse_attn_part 1f6cb6e37056483e warps=4 ctas=1 dynamic_smem=50176 {'H': 32, 'HD': 512, 'HB': 16, 'WIN': 128, 'BN': 32, 'SPLITS': 8, 'NBLK': 5, 'FINAL': 0, 'RING': 1, 'HAS_COMP': 1, 'PACKED': 1, 'WPF': 1}
+_sparse_attn_part 3823a84b45760958 warps=4 ctas=1 dynamic_smem=50176 {'H': 32, 'HD': 512, 'HB': 16, 'WIN': 128, 'BN': 32, 'SPLITS': 8, 'NBLK': 20, 'FINAL': 0, 'RING': 1, 'HAS_COMP': 1, 'PACKED': 1, 'WPF': 1}
+_sparse_attn_part 3daff24314123c49 warps=4 ctas=1 dynamic_smem=50176 {'H': 32, 'HD': 512, 'HB': 16, 'WIN': 128, 'BN': 32, 'SPLITS': 8, 'NBLK': 4, 'FINAL': 0, 'RING': 1, 'HAS_COMP': 0, 'PACKED': 0, 'WPF': 1}
+_sparse_attn_part 4d263a6bea6fb01b warps=4 ctas=1 dynamic_smem=50176 {'H': 32, 'HD': 512, 'HB': 16, 'WIN': 128, 'BN': 32, 'SPLITS': 1, 'NBLK': 12, 'FINAL': 1, 'RING': 0, 'HAS_COMP': 1, 'PACKED': 1, 'WPF': 0}
+_sparse_attn_part 52f624db68f8f29a warps=4 ctas=1 dynamic_smem=50176 {'H': 32, 'HD': 512, 'HB': 16, 'WIN': 128, 'BN': 32, 'SPLITS': 1, 'NBLK': 5, 'FINAL': 1, 'RING': 0, 'HAS_COMP': 1, 'PACKED': 1, 'WPF': 0}
+_sparse_attn_part 5545417373927c1f warps=4 ctas=1 dynamic_smem=50176 {'H': 32, 'HD': 512, 'HB': 16, 'WIN': 128, 'BN': 32, 'SPLITS': 1, 'NBLK': 20, 'FINAL': 1, 'RING': 0, 'HAS_COMP': 1, 'PACKED': 1, 'WPF': 0}
+_sparse_attn_part 5c17e519c6971837 warps=4 ctas=1 dynamic_smem=50176 {'H': 32, 'HD': 512, 'HB': 16, 'WIN': 128, 'BN': 32, 'SPLITS': 8, 'NBLK': 5, 'FINAL': 0, 'RING': 1, 'HAS_COMP': 1, 'PACKED': 1, 'WPF': 1}
+_sparse_attn_part 621f79910a51eac9 warps=4 ctas=1 dynamic_smem=50176 {'H': 32, 'HD': 512, 'HB': 16, 'WIN': 128, 'BN': 32, 'SPLITS': 1, 'NBLK': 4, 'FINAL': 1, 'RING': 0, 'HAS_COMP': 0, 'PACKED': 0, 'WPF': 0}
+_sparse_attn_part a3f2c6cf6ddf5cbd warps=4 ctas=1 dynamic_smem=50176 {'H': 32, 'HD': 512, 'HB': 16, 'WIN': 128, 'BN': 32, 'SPLITS': 8, 'NBLK': 4, 'FINAL': 0, 'RING': 1, 'HAS_COMP': 0, 'PACKED': 0, 'WPF': 1}
+_sparse_attn_part a589c277fdea5bb1 warps=4 ctas=1 dynamic_smem=50176 {'H': 32, 'HD': 512, 'HB': 16, 'WIN': 128, 'BN': 32, 'SPLITS': 1, 'NBLK': 8, 'FINAL': 1, 'RING': 0, 'HAS_COMP': 1, 'PACKED': 1, 'WPF': 0}
+_sparse_attn_part b5d8e0b0e123ce79 warps=4 ctas=1 dynamic_smem=50176 {'H': 32, 'HD': 512, 'HB': 16, 'WIN': 128, 'BN': 32, 'SPLITS': 8, 'NBLK': 5, 'FINAL': 0, 'RING': 1, 'HAS_COMP': 1, 'PACKED': 1, 'WPF': 1}
+_sparse_attn_part be149b376ed495a4 warps=4 ctas=1 dynamic_smem=50176 {'H': 32, 'HD': 512, 'HB': 16, 'WIN': 128, 'BN': 32, 'SPLITS': 1, 'NBLK': 6, 'FINAL': 1, 'RING': 0, 'HAS_COMP': 1, 'PACKED': 1, 'WPF': 0}
+_sparse_attn_part c327b224f344d57c warps=4 ctas=1 dynamic_smem=50176 {'H': 32, 'HD': 512, 'HB': 16, 'WIN': 128, 'BN': 32, 'SPLITS': 1, 'NBLK': 5, 'FINAL': 1, 'RING': 1, 'HAS_COMP': 1, 'PACKED': 0, 'WPF': 0}
+_sparse_attn_part cada5408db5193c0 warps=4 ctas=1 dynamic_smem=50176 {'H': 32, 'HD': 512, 'HB': 16, 'WIN': 128, 'BN': 32, 'SPLITS': 8, 'NBLK': 20, 'FINAL': 0, 'RING': 1, 'HAS_COMP': 1, 'PACKED': 1, 'WPF': 1}
+_sparse_attn_part d543462a83694b3d warps=4 ctas=1 dynamic_smem=50176 {'H': 32, 'HD': 512, 'HB': 16, 'WIN': 128, 'BN': 32, 'SPLITS': 8, 'NBLK': 5, 'FINAL': 0, 'RING': 1, 'HAS_COMP': 1, 'PACKED': 0, 'WPF': 1}
+_sparse_attn_part f15e1533585018a4 warps=4 ctas=1 dynamic_smem=50176 {'H': 32, 'HD': 512, 'HB': 16, 'WIN': 128, 'BN': 32, 'SPLITS': 8, 'NBLK': 20, 'FINAL': 0, 'RING': 1, 'HAS_COMP': 1, 'PACKED': 1, 'WPF': 1}
