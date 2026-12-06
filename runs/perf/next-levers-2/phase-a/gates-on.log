@@ -1,0 +1,19 @@
+== toolcheck
+tool call add_tags({"doc_id": 42, "tags": ["urgent", "finance", "q3"]})
+toolcheck: OK: tags is a JSON array
+rc=0
+== validate
+PASS  text  'Paris' 0.1s
+PASS  thinking  reasoning 51 chars, answer '391'
+PASS  tool call  [{"id": "call_8dffe30079c88c2ebde20efb", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\"
+PASS  tool result  'The weather in Tokyo is currently **clear** with a temperature of **21°C** (abou'
+PASS  image  'Yellow circle'
+SKIP  video (no PyAV here)
+PASS  long prompt  21875 tokens, '8638', 7.7s
+PASS  concurrent == solo  8 of 8 equal
+
+all passed
+rc=0
+== needle
+nl2-on: needle 194871 tok, prefill 71.799626473 s, total 72.6 s, answer 'violet-harbor-7291': CORRECT
+rc=0

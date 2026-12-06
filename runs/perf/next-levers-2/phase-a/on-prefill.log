@@ -1,0 +1,26 @@
+[prefill]
+  prefill prompt    7868 (cached 0) ttft    2.73s prefill   2885.3 tok/s | out    1 decode    n/a tok/s
+  prefill prompt    7866 (cached 0) ttft    2.74s prefill   2873.6 tok/s | out    1 decode    n/a tok/s
+  prefill prompt    7875 (cached 0) ttft    2.73s prefill   2881.9 tok/s | out    1 decode    n/a tok/s
+  prefill prompt   31392 (cached 0) ttft   10.19s prefill   3079.7 tok/s | out    1 decode    n/a tok/s
+  prefill prompt   31382 (cached 0) ttft   10.57s prefill   2967.9 tok/s | out    1 decode    n/a tok/s
+  prefill prompt   31399 (cached 0) ttft   10.20s prefill   3078.0 tok/s | out    1 decode    n/a tok/s
+  prefill prompt   62784 (cached 0) ttft   20.60s prefill   3047.6 tok/s | out    1 decode    n/a tok/s
+  prefill prompt   62808 (cached 0) ttft   20.27s prefill   3097.8 tok/s | out    1 decode    n/a tok/s
+  prefill prompt   62799 (cached 0) ttft   20.59s prefill   3050.1 tok/s | out    1 decode    n/a tok/s
+  prefill prompt  125573 (cached 0) ttft   45.18s prefill   2779.2 tok/s | out    1 decode    n/a tok/s
+  prefill prompt  125579 (cached 0) ttft   46.02s prefill   2729.1 tok/s | out    1 decode    n/a tok/s
+  prefill prompt  125563 (cached 0) ttft   45.59s prefill   2754.3 tok/s | out    1 decode    n/a tok/s
+
+summary (medians):
+  prefill.8192.ttft_s                  2.73
+  prefill.8192.tok_s                   2881.94
+  prefill.32768.ttft_s                 10.2
+  prefill.32768.tok_s                  3078.02
+  prefill.65536.ttft_s                 20.59
+  prefill.65536.tok_s                  3050.08
+  prefill.131072.ttft_s                45.59
+  prefill.131072.tok_s                 2754.26
+  errors                               0
+wrote runs/perf/next-levers-2/phase-a/on-prefill.json
+EXIT 0

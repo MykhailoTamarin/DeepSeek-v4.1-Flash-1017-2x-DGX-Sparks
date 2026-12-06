@@ -134,3 +134,10 @@ weight-byte experiment for `docs/perf/moe-fp8-weight-reuse.md`: the gate+up tile
 96-row items, so a 96-row expert in a 4,096-row pass decodes its trellis once instead of twice. `MT`/`STAGES`/`SLAB`/
 `MINB` are template arguments; the served 64-row shape is unchanged. decode/scales/epilogue/self-check unchanged.
 Measurement in `runs/perf/moe-fp8-weight-reuse/`.
+
+`0079-linear-fp8.patch` (`TF_DS_LINEAR_FP8=1`; unset = the bf16 `_gemm`) is this kit's FP8 E4M3 dense MLA projection
+(`docs/perf/next-levers-2.md` Phase A): `dense_fp8.cu` adds a 128-row x 128-column tile kernel (`mma.sync.m16n8k32.e4m3`,
+3-stage k64 cp.async, 2 CTAs/SM, the `0075` trellis decode by `dq_dispatch`) and a per-row `max/448` quantizer of
+`rot_in`'s fp16 rows; `exl3_prefill.matmul` branches on the switch, keeps the bf16 path as the first-call reference and
+disarms on cos < 0.996 / rms > 0.08, a non-finite output or a launch error. The five projections only (`wq_a`, `wkv`,
+`wq_b`, `wo_a`, `wo_b`); `mix_*` are out of scope. Measurement in `runs/perf/next-levers-2/phase-a/`.

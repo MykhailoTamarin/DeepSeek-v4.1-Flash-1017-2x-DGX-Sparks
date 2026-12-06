@@ -1,0 +1,24 @@
+NCCL_BUFFSIZE=1048576
+NCCL_CROSS_NIC=0
+NCCL_LL128_BUFFSIZE=262144
+NCCL_MAX_NCHANNELS=8
+TF_DS_LINEAR_FP8=1
+TF_DS_MOE_PREFILL_FP8=1
+TF_DS_PROMPT_WINDOW_ROWS=128
+TF_DS_RDMA_CPUS=10
+TF_DS_T25_DRAFT_CAL=0.05
+TF_DS_T26_KEYED_DRAFT=1
+TF_DS_T27_DEVICE_DRAW=1
+TF_FILL_CHUNKS=1
+TF_FILL_CUT_IN=8192
+TF_FILL_FIRST=1
+info: the prompt pass's scratch in shared regions (TF_DS_PROMPT_ALIAS)
+info: the prompt pass's scratch: 25 buffers of 4702 MiB in shared regions of 1913 MiB (TF_DS_PROMPT_ALIAS)
+info: dsv41: rank 0 KV caches: 1901 MiB on the display reserve (/dev/dri/card0), 0 MiB in normal memory
+info: dsv41: pool 2236416 positions, off 2236416 a part; a conversation may use up to 1048576 tokens; compressed planes 1898 MiB a rank (1898 MiB replicated); arena 3073 MiB used
+[tensorfold] serving deepseek-v4.1-flash at http://0.0.0.0:8888/v1 (sampling: temperature 1.0, top_p 0.95, top_k 20; drafts: on; context: 1048576; loaded in 32.9s)
+info: dsv41: linear fp8 self-check ok: max_rel=9.694e-4 rms_rel=1.755e-2 cos=0.999846 (m=449, K=5120, N=1280)
+info: dsv41: rank 1 KV caches: 1901 MiB on the display reserve (/dev/dri/card0), 0 MiB in normal memory
+info: dsv41: linear fp8 self-check ok: max_rel=9.694e-4 rms_rel=1.755e-2 cos=0.999846 (m=449, K=5120, N=1280)
+               total        used        free      shared  buff/cache   available
+Mem:           121Gi       111Gi       4.9Gi       243Mi       6.5Gi        10Gi
