@@ -146,6 +146,27 @@ KV 1,901 MiB display / 0 host and `POOL=2,236,416` unchanged; arena 3,073 MiB (t
 `validate` 8/8, `toolcheck` OK, `needle` 194,871 tok correct (71.8 s vs 74.6). Not bit-exact. The dense trellises
 are 5 bits a value on layers 1-39, 6 on layer 0 and 4 on DSpark. Rollback: `TF_DS_LINEAR_FP8=0` and a restart.
 
+### Prompt sub-phase attribution (`0080`)
+
+`0080` splits the prompt pass's `attn` bucket for `RANK1_PROFILE=2`. Measured on this pair (image
+`e67936a3ac59`, `TF_DS_LINEAR_FP8=1`, one size a boot, one cold prompt each, `cached=0`; per-chunk means,
+`--profile 2` so the absolute rates are inflated):
+
+| `attn` sub-phase | 8K | 64K | 128K | share of `attn` at 128K |
+| --- | ---: | ---: | ---: | ---: |
+| `a_in` (wq_a+wkv+q-norm) | 16.1 | 35.6 | 38.8 ms | 9.2% |
+| `a_q` (wq_b+RoPE) | 16.5 | 31.2 | 33.5 ms | 7.9% |
+| `a_x` (keys + compressor) | 3.0 | 6.1 | 6.7 ms | 1.6% |
+| `i_p` (index query/rows) | 3.1 | 5.8 | 6.4 ms | 1.5% |
+| `i_s` (index scores/top-k) | 5.8 | 55.5 | 123.9 ms | 29.3% |
+| `a_core` (FP4 sparse core) | 51.2 | 106.7 | 116.4 ms | 27.5% |
+| `a_woa` (scatter, wo_a, wo_b) | 41.7 | 90.1 | 97.7 ms | 23.1% |
+
+`attn` is 20.6/25.6/29.1 % of the chunk at 8K/64K/128K; of the pass at 128K the indexer is 8.5 % and the
+sparse core 8.0 %. The indexer scales with the history (scores x21 from 8K to 128K), the sparse core x2.3.
+Verdict in `runs/perf/next-levers-2/phase-b/REPORT.md`: the indexer's scores are a tensor-core GEMM at ~142
+TFLOPS on FP4 keys; the sparse core is the dequant/softmax-bound target for a kernel.
+
 **Engine patches** (`zig/patches/`; `zig/patches/README.md` lists them). The indexer split runs by default in chunks ending at token 131,072 or later; idle RDMA back-off is also enabled. EAQ v1.1's mixed-pack loader (`0024` + `zig/patches-inputs/0001`), its BF16 -> f32 widen (`0025` + `zig/patches-inputs/0002`) and its plain-linears row padding (`0026`, `TF_DS_PLAIN_ROWS`) are automatic. The recorded token-hash checks cover 31 prompts through 100,000 tokens, cached resumes and four concurrent streams. Each switch is a `TF_DS_*` or `TF_RDMA_*` variable, which
 `start.sh` gives to both ranks, and each was tested on its own:
 

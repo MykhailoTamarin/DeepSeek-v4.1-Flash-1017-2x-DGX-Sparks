@@ -1,0 +1,82 @@
+[start.sh] Spill tier: 64 GiB a Spark, floor 50 GiB, quota 0 GiB; rank 0 /home/administrator/.cache/dsv41-tensorfold-spill, rank 1 /home/administrator/.cache/dsv41-tensorfold-spill
+[start.sh] Display KV: 1920 MiB on /dev/dri/card0 here, /dev/dri/card0 on administrator@10.100.96.2
+
+
+  Mia's TensorFold Start Script
+  Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw · 2 x DGX Spark · 4 at once · 1048576-token window · pool 2236416 · spill 64 GiB · EXL3 2.9 bpw · port 8888
+
+[1/5] Setup: image, checkpoint, Engram's tables, weight files and kit; the worker's NFS volume and disk
+[start.sh] Ready: tensorfold-dsv41:exl3-tp2-e67936a3ac59, Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw @ 45ee5d0f, Engram's tables, the weight files and the kit
+[2/5] Checks: link, previous server, port, memory
+[start.sh] Rail roceP2p1s0f1 <-> roceP2p1s0f1: 10.100.97.1 <-> 10.100.97.2 reaches the peer (MTU 1500): used
+[start.sh] Link: rendezvous 10.100.96.1:29620
+[start.sh]   rank 0 (this node): RoCE rocep1s0f1,roceP2p1s0f1 (GID 3)
+[start.sh]   rank 1 (administrator@10.100.96.2): RoCE rocep1s0f1,roceP2p1s0f1 (GID 3), NFS from 10.100.96.1
+[start.sh] Weights' digests (TF_DS_RANK_CACHE_SHA): a few seconds when cached, about a minute a Spark when a weight file is new
+[start.sh] Weights: rank 0 sha256:26ed983918f754423e189dff8645adae3f6b5c22701eb56e8b3ec0c2986e4167, rank 1 sha256:91084602ebe143c951f27c436cbeadd394784e332804cf5813404dabbee7bd02 (0 s)
+[start.sh] Memory guard on: each rank's container is killed when the memory available stays under 2.5 GiB for 4 s, or falls under 1 GiB (log: memguard.log)
+[3/5] Launch: container dsv41-1017-exl3-tf, rank 1 on the worker, then rank 0 here
+[start.sh] Rank 1 on administrator@10.100.96.2: tf-dsv41-lanes /hf/hub/models--Mia-AiLab--DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw/snapshots/45ee5d0fd106c94a3d77f721e09cbb2f50e5a16b /rank-cache 1 2 10.100.96.1 29620 /hf/tensorfold-dsv41/kit-abe07c7d/kit --engram /engram --token-map /hf/tensorfold-dsv41/45ee5d0f/dsv41_token_map.json --pool 2236416 --streams 4 --drafts 1 --graphs 1 --side 1 --prefetch 1 --aio 1 --graph-cap 128 --profile 2 --rdma rocep1s0f1,roceP2p1s0f1
+[start.sh] Rank 0 here: tensorfold-native serve /hf/tensorfold-dsv41/45ee5d0f/model --backend cuda --host 0.0.0.0 --port 8888 --name deepseek-v4.1-flash --context 1048576 --parallel 4 --max-tokens 65536 --temperature 1.0 --top-p 0.95 --top-k 20 --thinking --spill-dir /spill --spill-gib 64 --spill-min-free-gib 50 --spill-min-tokens 16384
+[4/5] Loading: ~98 GiB of weights on each Spark, then Engram and the caches (a few minutes)
+  │ 
+  │ =============
+  │ == PyTorch ==
+  │ =============
+  │ 
+  │ NVIDIA Release 26.07 (build 373437299)
+  │ PyTorch Version 2.13.0a0+9186a08
+  │ Container image Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+  │ Copyright (c) 2014-2024 Facebook Inc.
+  │ Copyright (c) 2011-2014 Idiap Research Institute (Ronan Collobert)
+  │ Copyright (c) 2012-2014 Deepmind Technologies    (Koray Kavukcuoglu)
+  │ Copyright (c) 2011-2012 NEC Laboratories America (Koray Kavukcuoglu)
+  │ Copyright (c) 2011-2013 NYU                      (Clement Farabet)
+  │ Copyright (c) 2006-2010 NEC Laboratories America (Ronan Collobert, Leon Bottou, Iain Melvin, Jason Weston)
+  │ Copyright (c) 2006      Idiap Research Institute (Samy Bengio)
+  │ Copyright (c) 2001-2004 Idiap Research Institute (Ronan Collobert, Samy Bengio, Johnny Mariethoz)
+  │ Copyright (c) 2015      Google Inc.
+  │ Copyright (c) 2015      Yangqing Jia
+  │ Copyright (c) 2013-2016 The Caffe contributors
+  │ All rights reserved.
+  │ 
+  │ Various files include modifications (c) NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+  │ 
+  │ GOVERNING TERMS: The software and materials are governed by the NVIDIA Software License Agreement
+  │ (found at https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-software-license-agreement/)
+  │ and the Product-Specific Terms for NVIDIA AI Products
+  │ (found at https://www.nvidia.com/en-us/agreements/enterprise-software/product-specific-terms-for-ai-products/).
+  │ 
+  │ NOTE: CUDA Forward Compatibility mode ENABLED.
+  │   Using CUDA 13.3 driver version 610.43.02 with kernel driver version 580.178.04.
+  │   See https://docs.nvidia.com/deploy/cuda-compatibility/ for details.
+  │ 
+  │ info: rank cache: 95.1 GiB of expert entries read whole in 8.2 s
+  │ RDMA rank 0 peer 1 rail 0: gid_index=3 path_mtu=3
+  │ RDMA rank 0 peer 1 rail 1: gid_index=3 path_mtu=3
+  │ info: the prompt pass's scratch in shared regions (TF_DS_PROMPT_ALIAS)
+  │ info: the prompt pass's scratch: 25 buffers of 4702 MiB in shared regions of 1913 MiB (TF_DS_PROMPT_ALIAS)
+  │ info: dsv41: rank 0 KV caches: 1901 MiB on the display reserve (/dev/dri/card0), 0 MiB in normal memory
+  │ info: dsv41: pool 2236416 positions, off 2236416 a part; a conversation may use up to 1048576 tokens; compressed planes 1898 MiB a rank (1898 MiB replicated); arena 3073 MiB used
+  │ info: dsv41 spill: rank 0's store under /spill (64.0 GiB, staging 128 MiB); the ranks agreed
+  │ {"vision": "Pillow 12.3.0 decodes the formats other than PNG"}
+  │ info: dsv41: a broken rank pair ends this server with status 75 for a restart of both ranks (TF_DS_PAIR_BROKEN=degrade: requests fail one by one instead)
+  │ [tensorfold] warning: non-loopback server has no API key; requests are open
+  │ [tensorfold] CUDA sm_121 device 0 (NVIDIA GB10, memory shared with the host): model 103.79 GiB; 4 streams at once, 0.00 GiB each at a 1048576-token window, of 0.0 GiB left after a 12.2 GiB reserve; prompts in 4096-row chunks
+  │ [tensorfold] serving deepseek-v4.1-flash at http://0.0.0.0:8888/v1 (sampling: temperature 1.0, top_p 0.95, top_k 20; drafts: on; context: 1048576; loaded in 29.6s)
+  │ [tensorfold] thinking on (the chat template's default): replies reason in reasoning_content before the answer in content, and max_tokens counts both. --no-thinking turns it off; a request can send chat_template_kwargs {"enable_thinking": false}
+  │ [tensorfold] 127.0.0.1 "GET /v1/models HTTP/1.1" 200 -
+[start.sh] Server answered after 32s
+[5/5] Smoke test: one chat completion through both ranks
+[start.sh] OK: 'OK', 2 tokens
+[start.sh] Memory after the load: 10.1 GiB available on this Spark, 10.8 GiB on administrator@10.100.96.2; memguard's floor is 2.5 GiB
+
+  ✔ deepseek-v4.1-flash is now LIVE! on port 8888
+
+    API      http://10.100.96.1:8888/v1   (model: deepseek-v4.1-flash)
+    Access   open: no key, anyone who reaches port 8888 can use it (API_KEY=1 requires one)
+    Window   1048576 tokens · 4 at once · EXL3 2.9 bpw · drafts on · images on · pool 2236416 · spill 64 GiB
+    Logs     docker logs -f dsv41-1017-exl3-tf   (rank 1: ssh administrator@10.100.96.2 docker logs -f dsv41-1017-exl3-tf)
+    Restart  ./start.sh restart
+    Stop     ./stop.sh
+

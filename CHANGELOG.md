@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-06 — prompt sub-phase timer (`0080`), Phase B attribution
+
+> This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.
+
+- `zig/patches/0080-prompt-subphase-timer.patch` (no switch; a `RANK1_PROFILE=2` profile): the prompt pass's
+  `attn` bucket is split into the five MLA projections' stages. `prompt.attention` marks `a_in` (wq_a + wkv +
+  q-norm), `a_q` (wq_b + RoPE), `a_x` (the window keys and the compressed layers' compressor), `a_idx` (the
+  indexer: `i_p` the query and projected rows, `i_s` the scores, pool and selection, plus the padding), `a_core`
+  (the FP4 sparse core and the output RoPE) and `a_woa` (the ring scatter, `wo_a`, `wo_b`) through a small
+  `prompt.Marks` interface `model.zig` adapts to `round.PhaseTimer` (`prompt.zig` cannot import `round.zig`).
+  The chunk's `prefill_phases_ms` reports them; unset, nothing is recorded. Measured on this pair (image
+  `e67936a3ac59`, `TF_DS_LINEAR_FP8=1`, one size a boot): of `attn`, at 8K/64K/128K the projections are
+  54.0/47.3/40.2 %, the indexer 6.5/18.5/**30.8 %** (its scores 4.2/16.8/29.3 %), the sparse core
+  37.2/32.2/27.5 %, the keys 2.2/1.9/1.6 %. Of the pass at 128K: indexer 8.5 %, sparse core 8.0 %.
+
+- Phase B verdict (`runs/perf/next-levers-2/phase-b/REPORT.md`): the indexer's scoring is a tensor-core GEMM
+  already at ~142 TFLOPS on FP4 keys (no cheap shape axis in the kit: one `_index_score_rows` shape, RB=1,
+  BN=64, 1 warp), so a 2x needs different math; the sparse core is the dequant/softmax-bound kernel and the
+  better next target (it pays at every size). No kernel was written in this phase.
+
 ## 2026-12-06 — FP8 E4M3 dense MLA projections (`0079`, on in the example `.env`)
 
 > This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.

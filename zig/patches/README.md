@@ -141,3 +141,11 @@ Measurement in `runs/perf/moe-fp8-weight-reuse/`.
 `rot_in`'s fp16 rows; `exl3_prefill.matmul` branches on the switch, keeps the bf16 path as the first-call reference and
 disarms on cos < 0.996 / rms > 0.08, a non-finite output or a launch error. The five projections only (`wq_a`, `wkv`,
 `wq_b`, `wo_a`, `wo_b`); `mix_*` are out of scope. Measurement in `runs/perf/next-levers-2/phase-a/`.
+
+`0080-prompt-subphase-timer.patch` (no switch; a profile) splits the prompt pass's `attn` bucket into the five MLA
+projections' stages for `RANK1_PROFILE=2`: `prompt.attention` marks `a_in` (wq_a + wkv + q-norm), `a_q` (wq_b +
+RoPE), `a_x` (the window keys: the ring gather and `kv_norm_rope`, and the compressed layers' `kv_source_update`, the compressor),
+`a_idx` (the indexer: `i_p` the index query and projected rows, `i_s` the scores, pool and selection, plus the padding), `a_core` (the sparse core and the output RoPE) and `a_woa` (the ring scatter,
+`wo_a`, `wo_b`) through a small `prompt.Marks` interface that `model.zig` adapts to `round.PhaseTimer` (`prompt.zig`
+cannot import `round.zig`). The chunk's `prefill_phases_ms` then reports those names next to `attn`; unset, the
+`RANK1_PROFILE` path is untouched and no event is recorded.
