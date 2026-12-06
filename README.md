@@ -84,6 +84,31 @@ the FP8 scratch costs ~0.1 GiB of MemAvailable (9.3-9.8/10.0 GiB). `validate` 8/
 126-128 registers, `sm_121a`. The withdrawn candidate-mask-bits patch means the u8 pool mask is back, hence the
 3,053 MiB arena.
 
+### FP8 E4M3 dense MLA projections (`0079`, on by default in the example `.env`)
+
+The five MLA projections (`wq_a`, `wkv`, `wq_b`, `wo_a`, `wo_b`) run their prompt GEMM on FP8 E4M3 tensor
+cores: a 128-row x 128-column tile (`mma.sync.m16n8k32`, 3-stage k64 `cp.async`, 2 CTAs/SM) decodes the EXL3
+`mul1` trellis in place (no fp16 `unpack` pass), the rotated rows are quantized per row (`max/448`, in the
+fragment order `ldmatrix` reads) and the epilogue is the bf16 path's `H(raw)/sqrt(128) * svh` times the row
+scale. The first two calls compare against the bf16 path (`cos >= 0.996`, `rms <= 0.08`) and any error or
+tolerance failure disarms to bf16 for the process. The patch's code default is off; the example `.env` pins
+`TF_DS_LINEAR_FP8=1`.
+
+Measured on this headless pair (image `19456b52ec91`, same image off vs on, salt per boot, `cached=0`,
+2,190/2,184 MHz, spill 64, NCCL bundle):
+
+| | 8K | 32K | 64K | 128K |
+| --- | --- | --- | --- | --- |
+| Prefill off, tok/s | 2,688 | 2,918 | 2,943 | 2,688 |
+| Prefill on, tok/s | **2,882** | **3,078** | **3,050** | **2,754** |
+| Gain | **+7.2 %** | **+5.5 %** | **+3.6 %** | **+2.5 %** |
+
+Decode 1/2/4 streams 58.8/60.2/87.0/117.5 vs 59.3/59.9/85.1/118.9 tok/s (within noise; the path is prompt-only),
+short TTFT 197/237/231 vs 207/240/257 ms. The KV reserve, `POOL` and the boot are unchanged (arena 3,073 MiB: the
+FP8 workspace is 20 MiB + 16 KiB); layer 0's trellis is 6 bits, layers 1-39 are 5 and DSpark's 4, all handled.
+`validate` 8/8, `toolcheck` OK, `needle` 194,871 tok correct (71.8 s vs 74.6); not bit-exact. Rollback:
+`TF_DS_LINEAR_FP8=0` in `.env` (or the environment) and a restart; the bf16 path is untouched.
+
 ## Requirements
 
 - **Two DGX Sparks** (or two GB10 systems with 128 GB unified memory) with nothing else large on them: the weights take ~98 GiB a

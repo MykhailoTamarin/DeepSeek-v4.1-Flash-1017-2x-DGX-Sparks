@@ -135,7 +135,7 @@ weight-byte experiment for `docs/perf/moe-fp8-weight-reuse.md`: the gate+up tile
 `MINB` are template arguments; the served 64-row shape is unchanged. decode/scales/epilogue/self-check unchanged.
 Measurement in `runs/perf/moe-fp8-weight-reuse/`.
 
-`0079-linear-fp8.patch` (`TF_DS_LINEAR_FP8=1`; unset = the bf16 `_gemm`) is this kit's FP8 E4M3 dense MLA projection
+`0079-linear-fp8.patch` (`TF_DS_LINEAR_FP8=1`; the patch's code default is unset = the bf16 `_gemm`; the example `.env` pins 1) is this kit's FP8 E4M3 dense MLA projection
 (`docs/perf/next-levers-2.md` Phase A): `dense_fp8.cu` adds a 128-row x 128-column tile kernel (`mma.sync.m16n8k32.e4m3`,
 3-stage k64 cp.async, 2 CTAs/SM, the `0075` trellis decode by `dq_dispatch`) and a per-row `max/448` quantizer of
 `rot_in`'s fp16 rows; `exl3_prefill.matmul` branches on the switch, keeps the bf16 path as the first-call reference and

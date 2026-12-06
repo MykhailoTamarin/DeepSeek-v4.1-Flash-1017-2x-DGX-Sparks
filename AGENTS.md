@@ -33,6 +33,7 @@ and `README.md`/`config.sh` disagree, the recipe wins unless `LOCAL.md` §1/§2 
 |---|---|---|
 | `scripts/config.sh` | yes | shipped defaults + all knob names/effects |
 | `.env` | ours, **git-ignored** | the live config (plain `KEY=value`, read, never executed); never committed |
+| `.env.example` | **yes** | the tracked **best-performance** reference env: every adopted knob, at the value our pair measured. It must mirror `.env`'s adopted values (secrets excepted, `API_KEY=0` for this box) |
 | `scripts/local.sh` | ours, untracked (git-ignored) | optional bash overrides, sourced; **wins over `.env`**; **present since 12-02 with the NCCL prefill bundle only** (`LOCAL.md` §2) |
 | environment | — | `PORT=9000 ./start.sh` wins over everything |
 
@@ -146,10 +147,10 @@ All `§` refs are **`LOCAL.md`** sections (AGENTS is always written out).
 
 | Trigger (what just happened) | Update | What to write |
 |---|---|---|
-| A `.env` value adopted/changed | §2 row | our value, recipe default, *why*, and the measurement/date if any |
+| A `.env` value adopted/changed | §2 row **and** `.env.example` | our value, recipe default, *why*, and the measurement/date if any; the tracked example gets the same line (best-performance env) |
 | A `.env` value changed but not a standing deviation (e.g. reverted) | §5 row | `from → to`, date, reason; then fix §2 to match reality |
 | A change to a **tracked repo file** (`start.sh`, `scripts/*`, `zig/patches/*`) | §1 row **and** §5 row | file, what changed, whether it needs a rebuild |
-| An experiment **adopted** | §2 row **and** §5 row | the new value, the evidence that justified it |
+| An experiment **adopted** | §2 row, §5 row **and** `.env.example` | the new value, the evidence that justified it; the example env carries it too |
 | An experiment **rejected** | §6.2 **and** §5 row | what it was, the overrides, the A/B numbers, verdict, rollback |
 | A benchmark/measurement run | §6.1 (or the relevant §6.x) | medians + the config they were taken on; never a number without its config |
 | A new investigation that settles a question | §3 entry | the question, the answer, "do not redo" |
@@ -204,6 +205,9 @@ the same turn:
 - **Do not enable** anything in the `LOCAL.md` §2 "deliberately not enabled" list.
 - **Keep secrets out of git**: `API_KEY`, `HF_TOKEN`, `GHCR_TOKEN` live only in `.env` (or the shell).
 - **Guard the §1 code edits** (currently none): if a pull removes one, re-apply it or record the removal.
+- **Keep `.env.example` the best-performance env**: whenever a lever is adopted (or a value moves), update
+  `.env.example` in the same turn — it is the tracked record of what the pair is tuned to, and a new deployment
+  copies it to `.env`.
 - Keep `LOCAL.md` as a **delta + changelog**, not a README fork.
 
 ### NFS and worker-disk housekeeping — after any build or model change

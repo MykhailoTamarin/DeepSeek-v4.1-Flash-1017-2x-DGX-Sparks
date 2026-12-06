@@ -1,5 +1,43 @@
 # Changelog
 
+## 2026-12-06 — FP8 E4M3 dense MLA projections (`0079`, on in the example `.env`)
+
+> This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.
+
+- `zig/patches/0079-linear-fp8.patch` (new; the code default is off, the example `.env` pins
+  `TF_DS_LINEAR_FP8=1`): the five MLA projections (`wq_a`, `wkv`, `wq_b`, `wo_a`, `wo_b`) run their prompt GEMM
+  on FP8 E4M3 tensor cores instead of the AOT Triton bf16 `_gemm`. `dense_fp8.cu` is a 128-row x 128-column tile
+  (`mma.sync.m16n8k32.e4m3`, 3-stage k64 `cp.async`, 8 warps, 2 CTAs/SM, <= 43 KiB smem, 0 spills) that decodes
+  the EXL3 `mul1` trellis in place with the same `dq_dispatch` the routed-MoE FP8 kernel uses (no fp16 `unpack`
+  pass), quantizes `rot_in`'s rows per row (`max |xh| / 448`, stored in the `perm_a_16` fragment order) and runs
+  the bf16 path's epilogue (`had_ff_post`: 128-point Hadamard, `1/sqrt(128)`, per-column `svh`, then the row
+  scale). The dense trellises are 5 bits a value on layers 1-39 (`w16` 80), 6 on layer 0 (`w16` 96) and 4 on
+  DSpark (`w16` 64); the kernel is instantiated for bits 1-6. The first two calls compare against the bf16 path
+  (`cos >= 0.996`, `rms <= 0.08`) and any non-finite value, tolerance failure or launch error disarms to bf16
+  for the process.
+
+  Measured on this headless pair (image `19456b52ec91`, the same image off vs on, salt per boot, `cached=0`,
+  spill 64, NCCL bundle, 2,190/2,184 MHz):
+
+  | 8K/32K/64K/128K | 8K | 32K | 64K | 128K |
+  | --- | --- | --- | --- | --- |
+  | `TF_DS_LINEAR_FP8=0` | 2,688 | 2,918 | 2,943 | 2,688 |
+  | `TF_DS_LINEAR_FP8=1` | **2,882** | **3,078** | **3,050** | **2,754** |
+  | gain | **+7.2 %** | **+5.5 %** | **+3.6 %** | **+2.5 %** |
+
+  Decode C1/m1/m2/m4 58.8/60.2/87.0/117.5 vs 59.3/59.9/85.1/118.9 tok/s; short TTFT 197/237/231 vs
+  207/240/257 ms. The **KV reserve and pool are unchanged** (1,901 MiB display / 0 host, `POOL=2,236,416`); the
+  arena is 3,073 MiB (the FP8 workspace is 20 MiB + 16 KiB and is only allocated when the switch is on).
+  `validate` 8/8, `toolcheck` OK, `needle` 194,871 tok correct (71.8 s vs 74.6); not bit-exact. Self-check on
+  the real layers: `cos` 0.999846, `rms_rel` 1.755e-2, `max_rel` 9.7e-4, both ranks. Bring-up (recorded so it is
+  not re-introduced): the compare's dtype flag was inverted (a bf16 output read as fp32 -> illegal address), the
+  A operand must be stored in the `perm_a_16` order, and the `m16n8k32` B registers are the two *k16 halves* of
+  one n8 column (`(d0_0, d1_0)` in `dq_dispatch`'s outputs). Rollback: `TF_DS_LINEAR_FP8=0` and a restart; the
+  bf16 path is untouched.
+
+- `.env` / `.env.example`: `TF_DS_LINEAR_FP8=1` added (measured above). `.env.example` is the tracked
+  best-performance env (AGENTS §2/§9).
+
 ## 2026-12-05 — FP8 E4M3 MoE prefill (`0075`, on by default); the mask-bits patch is withdrawn
 
 > This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.

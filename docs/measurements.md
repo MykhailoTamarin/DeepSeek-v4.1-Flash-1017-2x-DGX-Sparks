@@ -125,6 +125,27 @@ the load, 4.9 at 159K tokens, 4.2 at 261K), and a larger `CONTEXT` only allows l
 such a head, or free more of its memory first. A 100K-token prompt also ran without errors at the full
 1,048,576-token window (3.14 GiB free at the lowest) and at 524,288 tokens.
 
+### FP8 dense MLA projections (`0079`)
+
+`0079` runs the five MLA projections' prompt GEMM (`wq_a`, `wkv`, `wq_b`, `wo_a`, `wo_b`) on FP8 E4M3 tensor
+cores: a 128-row x 128-column tile (`mma.sync.m16n8k32`, 3-stage k64 `cp.async`, 2 CTAs/SM) that decodes the EXL3
+`mul1` trellis in place, the per-row quantized rows in the `perm_a_16` fragment order, and the bf16 path's
+`had_ff_post` epilogue times the row scale. The first two calls self-check against bf16 (`cos >= 0.996`,
+`rms <= 0.08`) and disarm on any error. Measured on this headless pair (image `19456b52ec91`, the same image with
+`TF_DS_LINEAR_FP8=0` vs `1`, salt per boot, all runs cached 0, spill 64, NCCL bundle, 2,190/2,184 MHz):
+
+| tok/s | 8K | 32K | 64K | 128K |
+| --- | ---: | ---: | ---: | ---: |
+| `TF_DS_LINEAR_FP8=0` | 2,688 | 2,918 | 2,943 | 2,688 |
+| `TF_DS_LINEAR_FP8=1` | **2,882** | **3,078** | **3,050** | **2,754** |
+| delta | +7.2% | +5.5% | +3.6% | +2.5% |
+
+Decode C1/m1/m2/m4 58.8/60.2/87.0/117.5 vs 59.3/59.9/85.1/118.9 tok/s; short TTFT 197/237/231 vs 207/240/257 ms.
+KV 1,901 MiB display / 0 host and `POOL=2,236,416` unchanged; arena 3,073 MiB (the FP8 workspace is 20 MiB +
+16 KiB, allocated only when the switch is on). Self-check `cos` 0.999846, `rms_rel` 1.755e-2 on both ranks;
+`validate` 8/8, `toolcheck` OK, `needle` 194,871 tok correct (71.8 s vs 74.6). Not bit-exact. The dense trellises
+are 5 bits a value on layers 1-39, 6 on layer 0 and 4 on DSpark. Rollback: `TF_DS_LINEAR_FP8=0` and a restart.
+
 **Engine patches** (`zig/patches/`; `zig/patches/README.md` lists them). The indexer split runs by default in chunks ending at token 131,072 or later; idle RDMA back-off is also enabled. EAQ v1.1's mixed-pack loader (`0024` + `zig/patches-inputs/0001`), its BF16 -> f32 widen (`0025` + `zig/patches-inputs/0002`) and its plain-linears row padding (`0026`, `TF_DS_PLAIN_ROWS`) are automatic. The recorded token-hash checks cover 31 prompts through 100,000 tokens, cached resumes and four concurrent streams. Each switch is a `TF_DS_*` or `TF_RDMA_*` variable, which
 `start.sh` gives to both ranks, and each was tested on its own:
 
