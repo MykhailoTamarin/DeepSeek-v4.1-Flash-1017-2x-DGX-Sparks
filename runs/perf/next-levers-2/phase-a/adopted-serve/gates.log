@@ -1,0 +1,12 @@
+"max_model_len": 1048576
+info: dsv41: rank 0 KV caches: 1901 MiB on the display reserve (/dev/dri/card0), 0 MiB in normal memory
+info: dsv41: pool 2236416 positions, off 2236416 a part; a conversation may use up to 1048576 tokens; compressed planes 1898 MiB a rank (1898 MiB replicated); arena 3073 MiB used
+info: dsv41: linear fp8 self-check ok: max_rel=9.694e-4 rms_rel=1.755e-2 cos=0.999846 (m=449, K=5120, N=1280)
+tool call add_tags({"doc_id": 42, "tags": ["urgent", "finance", "q3"]})
+toolcheck: OK: tags is a JSON array
+PASS  long prompt  21875 tokens, '8638', 0.9s
+PASS  concurrent == solo  8 of 8 equal
+
+all passed
+adopted: needle 194871 tok, prefill 0.367899504 s, total 1.3 s, answer 'violet-harbor-7291': CORRECT
+adopted-cold: needle 188589 tok, prefill 45.08187531 s, total 46.0 s, answer 'violet-harbor-7291': CORRECT
