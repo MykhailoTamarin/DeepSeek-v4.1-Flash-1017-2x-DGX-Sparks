@@ -1,0 +1,5 @@
+pass rows 4096, top_k 6, routed experts 384 -> 64.0 rows/expert (Poisson, sigma 8.0)
+P(n>64) = 0.467; expected items/expert = 1.47
+P(tail of ~6 rows) mass at 65 rows = 0.0490; P(n>96) = 7.37e-05
+accumulator floats/thread: MT=64 -> 64 (128 regs measured), MT=96 -> 96 (229-243 regs measured)
+2 CTAs/SM budget: 65536 regs / (2*256 threads) = 128 regs/thread

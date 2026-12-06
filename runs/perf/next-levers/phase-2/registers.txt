@@ -1,0 +1,16 @@
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13gu_kernel_fp8ILi5ELi96ELi2ELi20ELi1ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_' for 'sm_121a'
+ptxas info    : Used 243 registers, used 1 barriers
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13gu_kernel_fp8ILi4ELi96ELi2ELi20ELi1ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_' for 'sm_121a'
+ptxas info    : Used 234 registers, used 1 barriers
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13gu_kernel_fp8ILi3ELi96ELi2ELi20ELi1ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_' for 'sm_121a'
+ptxas info    : Used 229 registers, used 1 barriers
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13gu_kernel_fp8ILi2ELi96ELi2ELi20ELi1ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_' for 'sm_121a'
+ptxas info    : Used 236 registers, used 1 barriers
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13gu_kernel_fp8ILi5ELi64ELi3ELi32ELi2ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_' for 'sm_121a'
+ptxas info    : Used 128 registers, used 1 barriers
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13gu_kernel_fp8ILi4ELi64ELi3ELi32ELi2ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_' for 'sm_121a'
+ptxas info    : Used 128 registers, used 1 barriers
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13gu_kernel_fp8ILi3ELi64ELi3ELi32ELi2ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_' for 'sm_121a'
+ptxas info    : Used 126 registers, used 1 barriers
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13gu_kernel_fp8ILi2ELi64ELi3ELi32ELi2ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_' for 'sm_121a'
+ptxas info    : Used 128 registers, used 1 barriers
