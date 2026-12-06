@@ -106,7 +106,10 @@ image, decode/TTFT non-inferior, quality gates pass, self-check well inside the 
 8K/32K (the projections are a bigger share of the smaller pass and the kernel's decode/tile ratio is better) and
 smaller at 128K (+2.5 %, ~1.2x on the projections there, ~15-16 % of the pass). `mix_*` is out of scope (Phase B).
 
-The live serve was restored to `35c3eeadf58b` (`develop d310269`, no `0079`) after the phase.
+The live serve was restored to `35c3eeadf58b` (`develop d310269`, no `0079`) after the phase (rebuild was needed:
+`prepare.sh` re-derived the image, layers cached ~6 min + worker load). Verified: `/v1/models` 1,048,576, KV 1901/0,
+pool 2236416, arena 3053, `the ranks agreed`, loaded 35.7 s, temp-0 `DEPLOYMENT OK`, temp-0.7 reply, `toolcheck` OK,
+`TF_DS_LINEAR_FP8` absent in both containers, `.env` `7afb273d…` / `scripts/local.sh` `2da6768c…` unchanged.
 
 ## Commands (the run)
 
