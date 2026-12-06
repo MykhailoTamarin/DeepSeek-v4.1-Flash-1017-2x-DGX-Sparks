@@ -1,0 +1,2 @@
+info: dsv41: moe prefill fp8 self-check ok: max_rel=1.407e-3 rms_rel=3.010e-2 cos=0.999551 (rows=550, K=3/3); task band outside
+info: dsv41: moe prefill fp8 self-check ok: max_rel=1.666e-3 rms_rel=2.809e-2 cos=0.999671 (rows=550, K=3/3); task band outside

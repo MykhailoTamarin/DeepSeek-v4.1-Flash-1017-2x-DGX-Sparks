@@ -1,0 +1,35 @@
+[decode]
+  decode  prompt      40 (cached 0) ttft    0.16s prefill    251.4 tok/s | out  256 decode   59.3 tok/s
+  decode  prompt      40 (cached 0) ttft    0.16s prefill    257.5 tok/s | out  256 decode   60.9 tok/s
+  decode  prompt      40 (cached 0) ttft    0.15s prefill    259.4 tok/s | out  256 decode   59.7 tok/s
+  decode  prompt      40 (cached 0) ttft    0.16s prefill    256.8 tok/s | out  256 decode   58.2 tok/s
+  decode  prompt      40 (cached 0) ttft    0.16s prefill    256.1 tok/s | out  256 decode   58.2 tok/s
+[multi]
+  multi x1 rep0: aggregate 61.8 tok/s, mean per-stream 61.8, errors 0
+  multi x1 rep1: aggregate 59.8 tok/s, mean per-stream 59.8, errors 0
+  multi x1 rep2: aggregate 59.2 tok/s, mean per-stream 59.2, errors 0
+  multi x1 rep3: aggregate 61.9 tok/s, mean per-stream 61.9, errors 0
+  multi x1 rep4: aggregate 60.8 tok/s, mean per-stream 60.8, errors 0
+  multi x2 rep0: aggregate 83.6 tok/s, mean per-stream 44.7, errors 0
+  multi x2 rep1: aggregate 85.0 tok/s, mean per-stream 43.9, errors 0
+  multi x2 rep2: aggregate 87.8 tok/s, mean per-stream 44.7, errors 0
+  multi x2 rep3: aggregate 87.2 tok/s, mean per-stream 44.5, errors 0
+  multi x2 rep4: aggregate 84.5 tok/s, mean per-stream 43.7, errors 0
+  multi x4 rep0: aggregate 121.9 tok/s, mean per-stream 32.6, errors 0
+  multi x4 rep1: aggregate 117.1 tok/s, mean per-stream 31.4, errors 0
+  multi x4 rep2: aggregate 123.7 tok/s, mean per-stream 32.1, errors 0
+  multi x4 rep3: aggregate 120.3 tok/s, mean per-stream 31.7, errors 0
+  multi x4 rep4: aggregate 119.0 tok/s, mean per-stream 31.4, errors 0
+
+summary (medians):
+  decode.tok_s                         59.33
+  decode.ttft_s                        0.16
+  decode.accepted_over_drafted         None
+  multi.1.aggregate_tok_s              60.79
+  multi.1.per_stream_tok_s             60.79
+  multi.2.aggregate_tok_s              85.01
+  multi.2.per_stream_tok_s             44.5
+  multi.4.aggregate_tok_s              120.29
+  multi.4.per_stream_tok_s             31.73
+  errors                               0
+wrote runs/perf/moe-fp8-tuning/k5/decode.json

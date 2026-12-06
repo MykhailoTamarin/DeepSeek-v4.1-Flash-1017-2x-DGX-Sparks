@@ -1,0 +1,9 @@
+[needle]
+  needle  prompt  125512 (cached 0) ttft   46.76s prefill   2684.3 tok/s | out    9 decode   46.7 tok/s depth 0.6 CORRECT
+
+summary (medians):
+  needle.131072.correct                1/1
+  needle.131072.actual_prompt_tokens   125512
+  needle.131072.ttft_s                 46.76
+  errors                               0
+wrote runs/perf/moe-fp8-tuning/off/needle.json

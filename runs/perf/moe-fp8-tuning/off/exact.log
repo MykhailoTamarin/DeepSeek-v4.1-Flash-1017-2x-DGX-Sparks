@@ -1,0 +1,65 @@
+record: label='off' url=http://127.0.0.1:8888 salt=ff6f973161f2 like=runs/perf/moe-prefill-fp8-mul1/exact-on.json
+warning: len_2048 and len_2049 got the same word count (not distinct prompts)
+  len_1: prompt=5 out=10 stop cached=0 sha=44046c9e0fad(server) 0.239s
+  len_100: prompt=102 out=18 stop cached=0 sha=c98a03b51cfc(server) 0.645s
+  len_2048: prompt=2049 out=23 stop cached=0 sha=8173c254966c(server) 1.403s
+  len_2049: prompt=2049 out=23 stop cached=0 sha=8173c254966c(server) 1.48s
+  len_4096: prompt=4078 out=21 stop cached=0 sha=da3238dc57f3(server) 2.086s
+  len_8000: prompt=7965 out=23 stop cached=0 sha=8173c254966c(server) 3.629s
+  len_20000: prompt=19907 out=23 stop cached=0 sha=8173c254966c(server) 7.774s
+  len_30000: prompt=29994 out=23 stop cached=0 sha=be2ed80d0989(server) 10.817s
+  len_50000: prompt=49967 out=23 stop cached=0 sha=be2ed80d0989(server) 17.609s
+  len_64000: prompt=63953 out=23 stop cached=0 sha=be2ed80d0989(server) 22.258s
+  len_100000: prompt=99901 out=23 stop cached=0 sha=be2ed80d0989(server) 37.789s
+  repeat_2048: prompt=2049 out=23 stop cached=0 sha=8173c254966c(server) 1.411s
+  resume_1: prompt=7964 out=23 stop cached=0 sha=8173c254966c(server) 3.631s
+  resume_2: prompt=7966 out=50 stop cached=6144 sha=b11547c9e1a8(server) 1.516s
+  resume_3: prompt=7967 out=12 stop cached=6144 sha=2e02a335db8a(server) 1.164s
+  resume_1_again: prompt=7964 out=23 stop cached=6144 sha=8173c254966c(server) 1.345s
+  longresume_1: prompt=23991 out=22 stop cached=0 sha=f11b1894fc37(server) 8.884s
+  longresume_2: prompt=23993 out=43 stop cached=22528 sha=883b05013fc0(server) 1.464s
+  longresume_1_again: prompt=23991 out=23 stop cached=22528 sha=2007f57b940e(server) 1.3s
+  conc_1 (8 at once): prompt=599 out=18 sha=c98a03b51cfc 4.373s
+  conc_2 (8 at once): prompt=1196 out=29 sha=34b10db7efed 10.03s
+  conc_3 (8 at once): prompt=1793 out=23 sha=8173c254966c 4.531s
+  conc_4 (8 at once): prompt=2387 out=23 sha=8173c254966c 4.638s
+  conc_5 (8 at once): prompt=2988 out=23 sha=8173c254966c 4.529s
+  conc_6 (8 at once): prompt=3583 out=23 sha=8173c254966c 9.973s
+  conc_7 (8 at once): prompt=4180 out=23 sha=8173c254966c 9.845s
+  conc_8 (8 at once): prompt=4799 out=23 sha=8173c254966c 12.678s
+  solo_1: prompt=599 out=18 stop cached=0 sha=c98a03b51cfc(server) 0.787s
+  solo_2: prompt=1196 out=29 stop cached=0 sha=34b10db7efed(server) 1.201s
+  solo_3: prompt=1793 out=23 stop cached=0 sha=8173c254966c(server) 1.34s
+  solo_4: prompt=2387 out=23 stop cached=2048 sha=8173c254966c(server) 0.796s
+  solo_5: prompt=2988 out=23 stop cached=2048 sha=8173c254966c(server) 0.989s
+  solo_6: prompt=3583 out=23 stop cached=2048 sha=8173c254966c(server) 1.219s
+  solo_7: prompt=4180 out=23 stop cached=2048 sha=8173c254966c(server) 1.523s
+  solo_8: prompt=4799 out=23 stop cached=4096 sha=8173c254966c(server) 0.913s
+  conv_A1: prompt=5973 out=11 cached=0 sha=c7b0e613dc42 2.668s
+  conv_B1: prompt=5970 out=7 cached=0 sha=ec32636cb5df 2.726s
+  conv_C1: prompt=5967 out=23 cached=0 sha=eacbb0e907d9 2.98s
+  conv_A2: prompt=5996 out=16 cached=4096 sha=cffef21d3914 1.216s
+  conv_B2: prompt=5988 out=13 cached=4096 sha=9dce5bd1d31a 1.169s
+  conv_C2: prompt=6000 out=24 cached=4096 sha=e53dc941da99 1.23s
+  conv_A3: prompt=6023 out=9 cached=4096 sha=c68b77e5d6a0 1.105s
+  longconv_A1: prompt=20195 out=11 cached=0 sha=f73d716307bb 7.788s
+  longconv_A2: prompt=20438 out=16 cached=18432 sha=2b1038e7b343 1.326s
+  check repeat_2048 == len_2048: ok 
+  check resume_1_again == resume_1: ok 
+  check longresume_1_again == longresume_1: FAIL 
+  check solo_1 == conc_1: ok 
+  check solo_2 == conc_2: ok 
+  check solo_3 == conc_3: ok 
+  check solo_4 == conc_4: ok 
+  check solo_5 == conc_5: ok 
+  check solo_6 == conc_6: ok 
+  check solo_7 == conc_7: ok 
+  check solo_8 == conc_8: ok 
+  info: repeat_2048 cached_tokens=0 (informational: a 2048-token prompt may keep no snapshot)
+  check resume_2 cache hit (cached_tokens>0): ok cached=6144
+  check resume_3 cache hit (cached_tokens>0): ok cached=6144
+  check longresume_2 cache hit (cached_tokens>0): ok cached=22528
+  check longresume_1_again cache hit (cached_tokens>0): ok cached=22528
+  check longconv_A2 cache hit (cached_tokens>0): ok cached=18432
+wrote runs/perf/moe-fp8-tuning/off/exact.json: 44 cases, 0 errors [], 1 failed checks ['longresume_1_again == longresume_1']
+exact exit 1

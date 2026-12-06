@@ -1,0 +1,35 @@
+== image ==
+dsv41-1017-exl3-tf tensorfold-dsv41:exl3-tp2-e217f999447f Up 55 seconds
+nodeexporter prom/node-exporter:v1.3.1 Up 9 hours
+dsv41-1017-exl3-tf tensorfold-dsv41:exl3-tp2-e217f999447f Up 55 seconds
+== health ==
+{"status": "ok", "model": "deepseek-v4.1-flash", "model_ids": ["deepseek-v4.1-flash"], "max_batch_size": 4, "warming": false, "prompt_tokens_total": 570, "cached_tokens_total": 0, "generation_tokens_total": 11, "memory": {"active": 111495429316, "cache": 0, "peak": 111506693316}, "live": {"connectio
+== head clock ==
+2190 MHz, [N/A]
+== worker clock ==
+2184 MHz, [N/A]
+== head free ==
+               total        used        free      shared  buff/cache   available
+Mem:           121Gi       111Gi       4.1Gi       243Mi       7.1Gi       9.9Gi
+Swap:           15Gi       406Mi        15Gi
+== head df ==
+/dev/nvme0n1p2  3.7T  931G  2.6T  27% /
+== worker ==
+               total        used        free      shared  buff/cache   available
+Mem:           121Gi       111Gi       5.8Gi       243Mi       7.1Gi        10Gi
+/dev/nvme0n1p2  916G  617G  252G  72% /
+== container switches ==
+NCCL_BUFFSIZE=1048576
+NCCL_CROSS_NIC=0
+NCCL_LL128_BUFFSIZE=262144
+NCCL_MAX_NCHANNELS=8
+TF_DS_MOE_FP8_TUNE=1
+TF_DS_MOE_PREFILL_FP8=1
+== boot lines ==
+info: dsv41: rank 0 KV caches: 1901 MiB on the display reserve (/dev/dri/card0), 0 MiB in normal memory
+info: dsv41: pool 2236416 positions, off 2236416 a part; a conversation may use up to 1048576 tokens; compressed planes 1898 MiB a rank (1898 MiB replicated); arena 3053 MiB used
+info: dsv41 spill: rank 0's store under /spill (64.0 GiB, staging 128 MiB); the ranks agreed
+[tensorfold] serving deepseek-v4.1-flash at http://0.0.0.0:8888/v1 (sampling: temperature 1.0, top_p 0.95, top_k 20; drafts: on; context: 1048576; loaded in 29.2s)
+info: dsv41: moe fp8 tune=3: K=2 stages=4 (smem 49168 B), K=5 stages=2 (smem 36880 B)
+info: dsv41: moe prefill fp8 self-check ok: max_rel=1.407e-3 rms_rel=3.010e-2 cos=0.999551 (rows=550, K=3/3); task band outside
+info: dsv41: moe prefill fp8 self-check ok: max_rel=1.666e-3 rms_rel=2.809e-2 cos=0.999671 (rows=550, K=3/3); task band outside

@@ -1,0 +1,75 @@
+
+=============
+== PyTorch ==
+=============
+
+NVIDIA Release 26.07 (build 373437299)
+PyTorch Version 2.13.0a0+9186a08
+Container image Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+Copyright (c) 2014-2024 Facebook Inc.
+Copyright (c) 2011-2014 Idiap Research Institute (Ronan Collobert)
+Copyright (c) 2012-2014 Deepmind Technologies    (Koray Kavukcuoglu)
+Copyright (c) 2011-2012 NEC Laboratories America (Koray Kavukcuoglu)
+Copyright (c) 2011-2013 NYU                      (Clement Farabet)
+Copyright (c) 2006-2010 NEC Laboratories America (Ronan Collobert, Leon Bottou, Iain Melvin, Jason Weston)
+Copyright (c) 2006      Idiap Research Institute (Samy Bengio)
+Copyright (c) 2001-2004 Idiap Research Institute (Ronan Collobert, Samy Bengio, Johnny Mariethoz)
+Copyright (c) 2015      Google Inc.
+Copyright (c) 2015      Yangqing Jia
+Copyright (c) 2013-2016 The Caffe contributors
+All rights reserved.
+
+Various files include modifications (c) NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+
+GOVERNING TERMS: The software and materials are governed by the NVIDIA Software License Agreement
+(found at https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-software-license-agreement/)
+and the Product-Specific Terms for NVIDIA AI Products
+(found at https://www.nvidia.com/en-us/agreements/enterprise-software/product-specific-terms-for-ai-products/).
+
+NOTE: CUDA Forward Compatibility mode ENABLED.
+  Using CUDA 13.3 driver version 610.43.02 with kernel driver version 580.178.04.
+  See https://docs.nvidia.com/deploy/cuda-compatibility/ for details.
+
+{"rank": 1, "loaded_s": 28.3, "pool": 2236416, "drafts": true, "arena_used": 3201886869, "arena_reserved": 3306553344}
+info: rank cache: 95.1 GiB of expert entries read whole in 19.0 s
+RDMA rank 1 peer 0 rail 0: gid_index=3 path_mtu=3
+RDMA rank 1 peer 0 rail 1: gid_index=3 path_mtu=3
+info: the prompt pass's scratch in shared regions (TF_DS_PROMPT_ALIAS)
+info: the prompt pass's scratch: 25 buffers of 4702 MiB in shared regions of 1913 MiB (TF_DS_PROMPT_ALIAS)
+info: dsv41: rank 1 KV caches: 1901 MiB on the display reserve (/dev/dri/card0), 0 MiB in normal memory
+info: dsv41: pool 2236416 positions, off 2236416 a part; a conversation may use up to 1048576 tokens; compressed planes 1898 MiB a rank (1898 MiB replicated); arena 3053 MiB used
+info: dsv41: moe fp8 tune=3: K=2 stages=4 (smem 49168 B), K=5 stages=2 (smem 36880 B)
+info: dsv41: moe prefill fp8 self-check ok: max_rel=1.749e-3 rms_rel=3.466e-2 cos=0.999400 (rows=550, K=3/3); task band outside
+info: dsv41: moe prefill fp8 self-check ok: max_rel=1.691e-3 rms_rel=3.257e-2 cos=0.999481 (rows=550, K=3/3); task band outside
+info: dsv41: engram fast: 32 read-ahead joins, 5062 ms total (197 ms this chunk, prefetch off)
+info: dsv41: engram fast: 64 read-ahead joins, 13181 ms total (338 ms this chunk, prefetch off)
+info: dsv41: engram fast: 96 read-ahead joins, 21312 ms total (69 ms this chunk, prefetch off)
+info: dsv41: engram fast: 128 read-ahead joins, 31148 ms total (350 ms this chunk, prefetch off)
+info: dsv41: engram fast: 160 read-ahead joins, 41256 ms total (344 ms this chunk, prefetch off)
+info: dsv41: engram fast: 192 read-ahead joins, 50731 ms total (341 ms this chunk, prefetch off)
+info: dsv41: engram fast: 224 read-ahead joins, 60160 ms total (340 ms this chunk, prefetch off)
+info: dsv41: engram fast: 256 read-ahead joins, 71199 ms total (343 ms this chunk, prefetch off)
+info: dsv41: engram fast: 288 read-ahead joins, 80209 ms total (343 ms this chunk, prefetch off)
+info: dsv41: engram fast: 320 read-ahead joins, 91232 ms total (343 ms this chunk, prefetch off)
+info: dsv41: engram fast: 352 read-ahead joins, 100268 ms total (343 ms this chunk, prefetch off)
+info: dsv41: engram fast: 384 read-ahead joins, 111611 ms total (389 ms this chunk, prefetch off)
+info: dsv41: engram fast: 416 read-ahead joins, 119650 ms total (3 ms this chunk, prefetch off)
+info: dsv41: engram fast: 448 read-ahead joins, 119756 ms total (2 ms this chunk, prefetch off)
+info: dsv41: engram fast: 480 read-ahead joins, 119848 ms total (1 ms this chunk, prefetch off)
+info: dsv41: engram fast: 512 read-ahead joins, 120084 ms total (10 ms this chunk, prefetch off)
+info: dsv41: engram fast: 544 read-ahead joins, 120487 ms total (12 ms this chunk, prefetch off)
+info: dsv41: engram fast: 576 read-ahead joins, 120969 ms total (0 ms this chunk, prefetch off)
+info: dsv41: engram fast: 608 read-ahead joins, 124698 ms total (343 ms this chunk, prefetch off)
+info: dsv41: engram fast: 640 read-ahead joins, 136588 ms total (428 ms this chunk, prefetch off)
+info: dsv41: CUDA graphs: 64 kept
+info: dsv41: engram fast: 672 read-ahead joins, 144134 ms total (193 ms this chunk, prefetch off)
+info: dsv41: engram fast: 704 read-ahead joins, 148691 ms total (194 ms this chunk, prefetch off)
+info: dsv41: CUDA graphs: 128 kept
+info: dsv41: CUDA graphs: 128 kept (the cap), 1 destroyed for newer ones so far; a count that keeps rising means TF_DS_GRAPH_CAP is below the working set
+info: dsv41: CUDA graphs: 128 kept (the cap), 2 destroyed for newer ones so far; a count that keeps rising means TF_DS_GRAPH_CAP is below the working set
+info: dsv41: CUDA graphs: 128 kept (the cap), 4 destroyed for newer ones so far; a count that keeps rising means TF_DS_GRAPH_CAP is below the working set
+info: dsv41: engram fast: 736 read-ahead joins, 153285 ms total (6 ms this chunk, prefetch off)
+info: dsv41: CUDA graphs: 128 kept (the cap), 8 destroyed for newer ones so far; a count that keeps rising means TF_DS_GRAPH_CAP is below the working set
+info: dsv41: CUDA graphs: 128 kept (the cap), 16 destroyed for newer ones so far; a count that keeps rising means TF_DS_GRAPH_CAP is below the working set
+info: dsv41: engram fast: 768 read-ahead joins, 157245 ms total (71 ms this chunk, prefetch off)
+warning: _index_score_rows: a launch whose specialization no captured variant has runs variant be2d90637413 (assumes less)

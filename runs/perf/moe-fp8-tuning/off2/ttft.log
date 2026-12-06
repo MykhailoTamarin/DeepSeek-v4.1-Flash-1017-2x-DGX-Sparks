@@ -1,0 +1,41 @@
+[prefill]
+  prefill prompt      81 (cached 0) ttft    0.20s prefill    410.1 tok/s | out    1 decode    n/a tok/s
+  prefill prompt      80 (cached 0) ttft    0.20s prefill    408.1 tok/s | out    1 decode    n/a tok/s
+  prefill prompt      81 (cached 0) ttft    0.20s prefill    401.0 tok/s | out    1 decode    n/a tok/s
+  prefill prompt      80 (cached 0) ttft    0.20s prefill    408.8 tok/s | out    1 decode    n/a tok/s
+  prefill prompt      90 (cached 0) ttft    0.21s prefill    425.4 tok/s | out    1 decode    n/a tok/s
+  prefill prompt      73 (cached 0) ttft    0.19s prefill    393.2 tok/s | out    1 decode    n/a tok/s
+  prefill prompt      76 (cached 0) ttft    0.19s prefill    391.9 tok/s | out    1 decode    n/a tok/s
+  prefill prompt      74 (cached 0) ttft    0.19s prefill    387.6 tok/s | out    1 decode    n/a tok/s
+  prefill prompt      86 (cached 0) ttft    0.20s prefill    423.7 tok/s | out    1 decode    n/a tok/s
+  prefill prompt      80 (cached 0) ttft    0.19s prefill    419.6 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     113 (cached 0) ttft    0.25s prefill    449.2 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     106 (cached 0) ttft    0.23s prefill    469.7 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     109 (cached 0) ttft    0.23s prefill    465.9 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     118 (cached 0) ttft    0.25s prefill    468.0 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     111 (cached 0) ttft    0.24s prefill    472.3 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     115 (cached 0) ttft    0.24s prefill    469.8 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     113 (cached 0) ttft    0.24s prefill    462.2 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     111 (cached 0) ttft    0.23s prefill    480.1 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     111 (cached 0) ttft    0.24s prefill    470.6 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     109 (cached 0) ttft    0.23s prefill    470.7 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     142 (cached 0) ttft    0.26s prefill    553.4 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     144 (cached 0) ttft    0.26s prefill    544.8 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     136 (cached 0) ttft    0.25s prefill    537.5 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     144 (cached 0) ttft    0.25s prefill    583.9 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     143 (cached 0) ttft    0.26s prefill    560.8 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     143 (cached 0) ttft    0.25s prefill    571.8 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     145 (cached 0) ttft    0.26s prefill    563.3 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     142 (cached 0) ttft    0.25s prefill    564.2 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     135 (cached 0) ttft    0.25s prefill    534.8 tok/s | out    1 decode    n/a tok/s
+  prefill prompt     146 (cached 0) ttft    0.26s prefill    563.4 tok/s | out    1 decode    n/a tok/s
+
+summary (medians):
+  prefill.64.ttft_s                    0.2
+  prefill.64.tok_s                     408.43
+  prefill.100.ttft_s                   0.24
+  prefill.100.tok_s                    469.75
+  prefill.128.ttft_s                   0.25
+  prefill.128.tok_s                    562.04
+  errors                               0
+wrote runs/perf/moe-fp8-tuning/off2/ttft.json
