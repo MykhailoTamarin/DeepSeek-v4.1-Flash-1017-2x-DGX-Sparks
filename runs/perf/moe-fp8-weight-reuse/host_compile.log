@@ -1,0 +1,133 @@
+zig/kernels/cuda/exl3/util.cuh(12): warning #20012-D: __device__ annotation is ignored on a non-virtual function("half4") that is explicitly defaulted on its first declaration
+      __attribute__((device)) half4() = default;
+                     ^
+
+Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+
+zig/kernels/cuda/exl3/util.cuh(24): warning #20012-D: __device__ annotation is ignored on a non-virtual function("bfloat164") that is explicitly defaulted on its first declaration
+      __attribute__((device)) bfloat164() = default;
+                     ^
+
+zig/kernels/cuda/exl3/util.cuh(38): warning #20012-D: __device__ annotation is ignored on a non-virtual function("half8") that is explicitly defaulted on its first declaration
+       __attribute__((device)) half8() = default;
+                      ^
+
+zig/kernels/cuda/exl3/util.cuh(12): warning #20012-D: __device__ annotation is ignored on a non-virtual function("half4") that is explicitly defaulted on its first declaration
+      __attribute__((device)) half4() = default;
+                     ^
+
+Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+
+zig/kernels/cuda/exl3/util.cuh(24): warning #20012-D: __device__ annotation is ignored on a non-virtual function("bfloat164") that is explicitly defaulted on its first declaration
+      __attribute__((device)) bfloat164() = default;
+                     ^
+
+zig/kernels/cuda/exl3/util.cuh(38): warning #20012-D: __device__ annotation is ignored on a non-virtual function("half8") that is explicitly defaulted on its first declaration
+       __attribute__((device)) half8() = default;
+                      ^
+
+zig/kernels/cuda/exl3/util.cuh(12): warning #20012-D: __device__ annotation is ignored on a non-virtual function("half4") that is explicitly defaulted on its first declaration
+      __attribute__((device)) half4() = default;
+                     ^
+
+Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+
+zig/kernels/cuda/exl3/util.cuh(24): warning #20012-D: __device__ annotation is ignored on a non-virtual function("bfloat164") that is explicitly defaulted on its first declaration
+      __attribute__((device)) bfloat164() = default;
+                     ^
+
+zig/kernels/cuda/exl3/util.cuh(38): warning #20012-D: __device__ annotation is ignored on a non-virtual function("half8") that is explicitly defaulted on its first declaration
+       __attribute__((device)) half8() = default;
+                      ^
+
+ptxas info    : 1 bytes gmem
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13dn_kernel_fp8ILi5ELb0EEEviiiNS_6TablesEPKiPK6__halfPK4int4PiPKhPKfPv' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc13dn_kernel_fp8ILi5ELb0EEEviiiNS_6TablesEPKiPK6__halfPK4int4PiPKhPKfPv
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers
+ptxas info    : Compile time = 40.028 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13dn_kernel_fp8ILi4ELb0EEEviiiNS_6TablesEPKiPK6__halfPK4int4PiPKhPKfPv' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc13dn_kernel_fp8ILi4ELb0EEEviiiNS_6TablesEPKiPK6__halfPK4int4PiPKhPKfPv
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 126 registers, used 1 barriers
+ptxas info    : Compile time = 39.746 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13dn_kernel_fp8ILi3ELb0EEEviiiNS_6TablesEPKiPK6__halfPK4int4PiPKhPKfPv' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc13dn_kernel_fp8ILi3ELb0EEEviiiNS_6TablesEPKiPK6__halfPK4int4PiPKhPKfPv
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers
+ptxas info    : Compile time = 40.775 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13dn_kernel_fp8ILi2ELb0EEEviiiNS_6TablesEPKiPK6__halfPK4int4PiPKhPKfPv' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc13dn_kernel_fp8ILi2ELb0EEEviiiNS_6TablesEPKiPK6__halfPK4int4PiPKhPKfPv
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers
+ptxas info    : Compile time = 40.235 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13gu_kernel_fp8ILi5ELi96ELi2ELi20ELi1ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc13gu_kernel_fp8ILi5ELi96ELi2ELi20ELi1ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 243 registers, used 1 barriers
+ptxas info    : Compile time = 119.502 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13gu_kernel_fp8ILi4ELi96ELi2ELi20ELi1ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc13gu_kernel_fp8ILi4ELi96ELi2ELi20ELi1ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 234 registers, used 1 barriers
+ptxas info    : Compile time = 114.280 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13gu_kernel_fp8ILi3ELi96ELi2ELi20ELi1ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc13gu_kernel_fp8ILi3ELi96ELi2ELi20ELi1ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 229 registers, used 1 barriers
+ptxas info    : Compile time = 114.802 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13gu_kernel_fp8ILi2ELi96ELi2ELi20ELi1ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc13gu_kernel_fp8ILi2ELi96ELi2ELi20ELi1ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 236 registers, used 1 barriers
+ptxas info    : Compile time = 112.278 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13gu_kernel_fp8ILi5ELi64ELi2ELi32ELi2ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc13gu_kernel_fp8ILi5ELi64ELi2ELi32ELi2ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers
+ptxas info    : Compile time = 103.231 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13gu_kernel_fp8ILi2ELi64ELi4ELi32ELi2ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc13gu_kernel_fp8ILi2ELi64ELi4ELi32ELi2ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 127 registers, used 1 barriers
+ptxas info    : Compile time = 98.992 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13gu_kernel_fp8ILi5ELi64ELi3ELi32ELi2ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc13gu_kernel_fp8ILi5ELi64ELi3ELi32ELi2ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers
+ptxas info    : Compile time = 104.521 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13gu_kernel_fp8ILi4ELi64ELi3ELi32ELi2ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc13gu_kernel_fp8ILi4ELi64ELi3ELi32ELi2ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers
+ptxas info    : Compile time = 97.576 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13gu_kernel_fp8ILi3ELi64ELi3ELi32ELi2ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc13gu_kernel_fp8ILi3ELi64ELi3ELi32ELi2ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 126 registers, used 1 barriers
+ptxas info    : Compile time = 101.363 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc13gu_kernel_fp8ILi2ELi64ELi3ELi32ELi2ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc13gu_kernel_fp8ILi2ELi64ELi3ELi32ELi2ELb1ELb1EEEvPKviiiNS_6TablesEPKiPK4int4PiPvPffPhSB_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers
+ptxas info    : Compile time = 97.991 ms
+ptxas info    : Compiling entry function '_ZN8dsv41_tc15worklist_kernelEPKliP4int4S3_Pi' for 'sm_121a'
+ptxas info    : Function properties for _ZN8dsv41_tc15worklist_kernelEPKliP4int4S3_Pi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 46 registers, used 1 barriers, 384 bytes smem
+ptxas info    : Compile time = 7.445 ms
+ptxas info    : Compiling entry function 'tf_moe_fp8_compare' for 'sm_121a'
+ptxas info    : Function properties for tf_moe_fp8_compare
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 1 barriers, 1792 bytes smem
+ptxas info    : Compile time = 24.150 ms
+ptxas info    : Compiling entry function 'tf_moe_fp8_tables' for 'sm_121a'
+ptxas info    : Function properties for tf_moe_fp8_tables
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 28 registers, used 0 barriers
+ptxas info    : Compile time = 1.099 ms
+ptxas info    : Compiling entry function 'tf_moe_fp8_prep' for 'sm_121a'
+ptxas info    : Function properties for tf_moe_fp8_prep
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 50 registers, used 1 barriers, 12304 bytes smem
+ptxas info    : Compile time = 11.376 ms

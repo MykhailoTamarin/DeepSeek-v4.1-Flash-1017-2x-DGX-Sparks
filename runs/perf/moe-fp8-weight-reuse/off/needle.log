@@ -1,0 +1,9 @@
+[needle]
+  needle  prompt  125559 (cached 0) ttft   46.70s prefill   2688.3 tok/s | out    9 decode   55.5 tok/s depth 0.6 CORRECT
+
+summary (medians):
+  needle.131072.correct                1/1
+  needle.131072.actual_prompt_tokens   125559
+  needle.131072.ttft_s                 46.7
+  errors                               0
+wrote runs/perf/moe-fp8-weight-reuse/off/needle.json

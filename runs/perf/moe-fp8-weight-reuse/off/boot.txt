@@ -1,0 +1,31 @@
+== image ==
+dsv41-1017-exl3-tf tensorfold-dsv41:exl3-tp2-ff98665cab9b Up 33 seconds
+nodeexporter prom/node-exporter:v1.3.1 Up 16 hours
+dsv41-1017-exl3-tf tensorfold-dsv41:exl3-tp2-ff98665cab9b Up 34 seconds
+== health ==
+{"status": "ok", "model": "deepseek-v4.1-flash", "model_ids": ["deepseek-v4.1-flash"], "max_batch_size": 4, "warming": false, "prompt_tokens_total": 8, "cached_tokens_total": 0, "generation_tokens_total": 2, "memory": {"active": 111440142372, "cache": 0, "peak": 111440142372}, "live": {"connections"
+== head clock ==
+2190 MHz, [N/A]
+== worker clock ==
+2177 MHz, [N/A]
+== head free ==
+               total        used        free      shared  buff/cache   available
+Mem:           121Gi       111Gi       2.1Gi       243Mi       9.2Gi         9Gi
+Swap:           15Gi       406Mi        15Gi
+== head df ==
+/dev/nvme0n1p2  3.7T  934G  2.6T  27% /
+== worker ==
+               total        used        free      shared  buff/cache   available
+Mem:           121Gi       110Gi       5.6Gi       243Mi       7.4Gi        11Gi
+/dev/nvme0n1p2  916G  620G  250G  72% /
+== container switches ==
+NCCL_BUFFSIZE=1048576
+NCCL_CROSS_NIC=0
+NCCL_LL128_BUFFSIZE=262144
+NCCL_MAX_NCHANNELS=8
+TF_DS_MOE_PREFILL_FP8=1
+== boot lines ==
+info: dsv41: rank 0 KV caches: 1901 MiB on the display reserve (/dev/dri/card0), 0 MiB in normal memory
+info: dsv41: pool 2236416 positions, off 2236416 a part; a conversation may use up to 1048576 tokens; compressed planes 1898 MiB a rank (1898 MiB replicated); arena 3053 MiB used
+info: dsv41 spill: rank 0's store under /spill (64.0 GiB, staging 128 MiB); the ranks agreed
+[tensorfold] serving deepseek-v4.1-flash at http://0.0.0.0:8888/v1 (sampling: temperature 1.0, top_p 0.95, top_k 20; drafts: on; context: 1048576; loaded in 29.6s)

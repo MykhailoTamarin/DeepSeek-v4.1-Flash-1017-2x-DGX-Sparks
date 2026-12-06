@@ -1,0 +1,21 @@
+== image ==
+dsv41-1017-exl3-tf tensorfold-dsv41:exl3-tp2-35c3eeadf58b Up 40 seconds
+nodeexporter prom/node-exporter:v1.3.1 Up 17 hours
+dsv41-1017-exl3-tf tensorfold-dsv41:exl3-tp2-35c3eeadf58b Up 41 seconds
+== health ==
+ok False {'service_refused': 0, 'pair_failed': 0, 'busy_ms': 0, 'stall_ms': 120000, 'stalled': False, 'broken': False}
+== switches ==
+absent
+== boot ==
+info: dsv41: rank 0 KV caches: 1901 MiB on the display reserve (/dev/dri/card0), 0 MiB in normal memory
+info: dsv41: pool 2236416 positions, off 2236416 a part; a conversation may use up to 1048576 tokens; compressed planes 1898 MiB a rank (1898 MiB replicated); arena 3053 MiB used
+info: dsv41 spill: rank 0's store under /spill (64.0 GiB, staging 128 MiB); the ranks agreed
+[tensorfold] serving deepseek-v4.1-flash at http://0.0.0.0:8888/v1 (sampling: temperature 1.0, top_p 0.95, top_k 20; drafts: on; context: 1048576; loaded in 29.5s)
+== rank1 ==
+info: dsv41: rank 1 KV caches: 1901 MiB on the display reserve (/dev/dri/card0), 0 MiB in normal memory
+== sha ==
+7afb273db02c3008a627ecb15cd0321b033b359405ce55f142bac4de20292bad  .env
+2da6768c9e19174fdd6ad0898812abef5598d31c69443313ae7ad500170c1f32  scripts/local.sh
+== free ==
+               total        used        free      shared  buff/cache   available
+Mem:           121Gi       111Gi       2.2Gi       243Mi       8.9Gi       9.8Gi

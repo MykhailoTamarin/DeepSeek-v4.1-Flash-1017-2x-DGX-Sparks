@@ -1,0 +1,69 @@
+{
+ "schema": 1,
+ "label": "",
+ "model": "deepseek-v4.1-flash",
+ "url": "http://127.0.0.1:8888",
+ "salt": "moe-wide-on-needle",
+ "seed": 1234,
+ "thinking": false,
+ "started": "2026-12-06T09:17:33+0200",
+ "host": "spark-6b20",
+ "python": "3.12.3",
+ "argv": [
+  "--suite",
+  "needle",
+  "--needle-sizes",
+  "131072",
+  "--depths",
+  "0.6",
+  "--reps",
+  "1",
+  "--salt",
+  "moe-wide-on-needle",
+  "--out",
+  "runs/perf/moe-fp8-weight-reuse/on/needle.json"
+ ],
+ "snapshots": {},
+ "runs": [
+  {
+   "prompt_tokens": 125640,
+   "completion_tokens": 9,
+   "cached_tokens": 0,
+   "ttft_s": 47.69267544699687,
+   "prefill_tok_s": 2634.366783210342,
+   "decode_tok_s": 55.46549692185363,
+   "total_s": 47.88406927399774,
+   "sse_events": 3,
+   "finish_reason": "stop",
+   "t_last": 60393.80203734,
+   "text": "violet-harbor-7291",
+   "server": {
+    "enable_thinking": false,
+    "reasoning_effort": "none",
+    "engine": "lanes",
+    "tokens_per_second": 41.77364854544939,
+    "seconds": 47.752049377,
+    "prefill_seconds": 47.560023729,
+    "prefill_widths": [],
+    "prefill_raised": [],
+    "time_to_first_token": 47.689811458,
+    "sampling": "greedy",
+    "drafts": true,
+    "token_sha": "bbf8c954a93b",
+    "min_rows": 3
+   },
+   "draft": {},
+   "suite": "needle",
+   "target_tokens": 131072,
+   "depth": 0.6,
+   "correct": true
+  }
+ ],
+ "summary": {
+  "needle.131072.correct": "1/1",
+  "needle.131072.actual_prompt_tokens": 125640,
+  "needle.131072.ttft_s": 47.69267544699687,
+  "errors": 0
+ },
+ "finished": "2026-12-06T09:18:21+0200"
+}
