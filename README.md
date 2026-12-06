@@ -23,91 +23,37 @@ pack; the experimental EAQ v1.1 pack is opt-in with `EAQ_V1_1=1`.
 
 ## Performance
 
-Measured on one pair of Sparks (the head also runs a desktop and ~18 small containers; the worker is otherwise idle) with both GPUs
-at 2,200 MHz, the server at `CONTEXT=524288`, up to 4 streams, drafts on, real prose and code prompts, as [sparkDash](https://github.com/MiaAI-Lab/sparkDash) reported them:
+Measured on one pair of **headless** Sparks (neither runs a desktop or GUI) with both GPUs capped at 2,200 MHz,
+the configuration in [`.env.example`](.env.example): `CONTEXT=1048576`, `POOL=2236416`,
+`PARALLEL=4`, `MAX_TOKENS=65536`, spill 64 GiB, FP8 MoE and dense projections on. Up to 4 streams, drafts on, real
+prose and code prompts, as [sparkDash](https://github.com/MiaAI-Lab/sparkDash) reported them:
 
-| Decode, tok/s (total, per stream, TTFT) | 1 stream | 2 streams | 3 streams | 4 streams |
+| Decode, tok/s (aggregate, per stream, TTFT) | 1 stream | 2 streams | 3 streams | 4 streams |
 | --- | --- | --- | --- | --- |
-| Prose, temperature 0, thinking off | 80.7 (TTFT 133 ms) | 110.6 total, 56.0 each (TTFT 239 ms) | 133.6 total, 45.4 each (TTFT 339 ms) | 154.0 total, 39.9 each (TTFT 401 ms) |
-| Prose, temperature 0.7, thinking on | 63.9 (TTFT 214 ms) | 93.3 total, 48.6 each (TTFT 389 ms) | 107.8 total, 38.0 each (TTFT 515 ms) | 120.6 total, 32.0 each (TTFT 646 ms) |
-| Code, temperature 0, thinking off | 118.1 (TTFT 213 ms) | 149.4 total, 76.4 each (TTFT 290 ms) | 171.0 total, 58.8 each (TTFT 425 ms) | 166.1 total, 45.0 each (TTFT 516 ms) |
+| Prose, temperature 0, thinking off, top_k 20 | 73.1 (TTFT 144 ms) | 73.3 total, 37.5 each (TTFT 247 ms) | 102.5 total, 35.7 each (TTFT 323 ms) | 125.4 total, 33.4 each (TTFT 411 ms) |
+| Prose, temperature 0.7, thinking on, top_k 20 | 67.5 (TTFT 213 ms) | 91.6 total, 49.1 each (TTFT 354 ms) | 107.1 total, 39.5 each (TTFT 475 ms) | 118.8 total, 33.0 each (TTFT 572 ms) |
+| Code, temperature 0, thinking off, top_k 20 | 115.9 (TTFT 203 ms) | 140.0 total, 75.0 each (TTFT 301 ms) | 155.2 total, 59.1 each (TTFT 410 ms) | 148.8 total, 43.3 each (TTFT 507 ms) |
 
 | Prefill, prompt tokens | 4K | 8K | 16K | 32K | 64K | 128K | 256K |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| tok/s | 2,105.9 | 2,152.0 | 2,154.8 | 2,153.6 | 2,136.2 | 2,077.1 | 2,065.0 |
-| TTFT | 2.13 s | 3.99 s | 7.78 s | 15.40 s | 30.86 s | 63.28 s | 127.13 s |
-| Prompt tokens counted | 4,114 | 8,215 | 16,403 | 32,788 | 65,554 | 131,092 | 262,163 |
+| tok/s | 2,862.4 | 3,054.1 | 3,076.5 | 3,138.6 | 3,135.3 | 2,837.4 | 2,705.1 |
+| TTFT | 1.62 s | 2.87 s | 5.52 s | 10.63 s | 21.10 s | 46.39 s | 97.10 s |
+| Prompt tokens counted | 4,117 | 8,212 | 16,407 | 32,789 | 65,557 | 131,095 | 262,163 |
 
-These need **Engram's tables on local disk on both Sparks** (read over NFS, prefill falls to ~690-890 tok/s). The earlier
-GPU-clock run, the `tools/bench.py` numbers on random-word prompts, the comparison with BertholomusAI's figures, the 479,012-token
-needle test and what was and was not checked are in [docs/measurements.md](docs/measurements.md).
+These need **Engram's tables on local disk on both Sparks** (read over NFS, prefill falls to ~690-890 tok/s). The
+previous official run (2,200 MHz, `CONTEXT=524288`, a head that also ran a desktop) is kept with a side-by-side delta
+in [docs/measurements.md](docs/measurements.md#official-sparkdash-runs): prefill is **+31-47 %** and TTFT
+**-24 to -32 %**; decode is mixed because the windows and heads differ. The earlier GPU-clock run, the `tools/bench.py`
+numbers on random-word prompts, the comparison with BertholomusAI's figures and the 479,012-token needle test are there too.
 
-### Ladder checkpoints for cancelled prefills (`0074`)
+### Engine patches
 
-Measured on this pair with both GPUs capped at 2,200 MHz (current 2,190/2,184 MHz), `CONTEXT=1048576`,
-`POOL=2236416`, `PARALLEL=4`, `MAX_TOKENS=65536`:
-
-| 251,121-token prompt, client aborted at 90 s | develop | `0074` |
-| --- | --- | --- |
-| retry resumes at | 0 | 196,608 |
-| cached tokens | 0 | 196,608 |
-| retry TTFT | 108.58 s | 25.05 s |
-| retry prefill | 2,313 tok/s | 54,513 tokens at 2,176 tok/s |
-
-The retry is **4.34x faster**. Rungs were banked at 64K/128K/192K; non-cancelled passes at 8K-128K show no cost.
-Clean prefill 8K/32K/64K/128K: 2,206/2,396/2,414/2,331 -> 2,207/2,402/2,418/2,335 tok/s
-(+0.07/+0.3/+0.15/+0.2%, all cached 0). Decode and multi-stream deltas (+0.5% to +2.7%) are at the scale of the pair's
-measured run-to-run noise (develop-vs-develop was -2.6% to +1.4%); they are not a claimed gain. `tools/exact.py` is
-36/36 identical; `toolcheck` and `validate` pass.
-
-### FP8 E4M3 MoE prefill (`0075`, on by default)
-
-The routed experts' prefill runs on FP8 E4M3 tensor cores: the EXL3 `mul1` trellis is decoded with codebook 2 and
-fed to `gu_kernel_fp8`/`dn_kernel_fp8` (per-row Cauchy-Schwarz scales, `m16n8k32`; gate+up fused, the input
-rotation inside the kernel), with the shared expert launched as its own group. The first calls compare it with the
-bf16 path on the real layers and any error or tolerance failure disarms to bf16 for the process. It is **on by
-default**; `TF_DS_MOE_PREFILL_FP8=0` restores the bf16 path (the example `.env` pins `1`).
-
-Measured on this headless pair (image `35c3eeadf58b`, `POOL=2236416`, `PARALLEL=4`, spill 64, NCCL bundle,
-2,190/2,177-2,184 MHz, cold prompts, 3 reps, unique salt):
-
-| | 8K | 32K | 64K | 128K |
-| --- | --- | --- | --- | --- |
-| Prefill bf16, tok/s | 2,227 | 2,400 | 2,428 | 2,258 |
-| Prefill FP8, tok/s | **2,694** | **2,929** | **2,954** | **2,698** |
-| Gain | **+21.0 %** | **+22.0 %** | **+21.7 %** | **+19.5 %** |
-
-Decode 62.1 vs 61.1 tok/s, 2/4-stream aggregates 86.7/124.2 vs 89.6/123.7 tok/s, short TTFT 190/240/260 vs
-200/240/280 ms. The **KV reserve is unchanged** (1,901 MiB display / 0 host, pool 2,236,416; arena 3,053 MiB);
-the FP8 scratch costs ~0.1 GiB of MemAvailable (9.3-9.8/10.0 GiB). `validate` 8/8, `toolcheck` OK, `needle`
-194,871 tok correct (74.6 s); FP8 is not bit-exact (`exact` 19/44 differ, recorded). Host compile: 0 spills,
-126-128 registers, `sm_121a`. The withdrawn candidate-mask-bits patch means the u8 pool mask is back, hence the
-3,053 MiB arena.
-
-### FP8 E4M3 dense MLA projections (`0079`, on by default in the example `.env`)
-
-The five MLA projections (`wq_a`, `wkv`, `wq_b`, `wo_a`, `wo_b`) run their prompt GEMM on FP8 E4M3 tensor
-cores: a 128-row x 128-column tile (`mma.sync.m16n8k32`, 3-stage k64 `cp.async`, 2 CTAs/SM) decodes the EXL3
-`mul1` trellis in place (no fp16 `unpack` pass), the rotated rows are quantized per row (`max/448`, in the
-fragment order `ldmatrix` reads) and the epilogue is the bf16 path's `H(raw)/sqrt(128) * svh` times the row
-scale. The first two calls compare against the bf16 path (`cos >= 0.996`, `rms <= 0.08`) and any error or
-tolerance failure disarms to bf16 for the process. The patch's code default is off; the example `.env` pins
-`TF_DS_LINEAR_FP8=1`.
-
-Measured on this headless pair (image `19456b52ec91`, same image off vs on, salt per boot, `cached=0`,
-2,190/2,184 MHz, spill 64, NCCL bundle):
-
-| | 8K | 32K | 64K | 128K |
-| --- | --- | --- | --- | --- |
-| Prefill off, tok/s | 2,688 | 2,918 | 2,943 | 2,688 |
-| Prefill on, tok/s | **2,882** | **3,078** | **3,050** | **2,754** |
-| Gain | **+7.2 %** | **+5.5 %** | **+3.6 %** | **+2.5 %** |
-
-Decode 1/2/4 streams 58.8/60.2/87.0/117.5 vs 59.3/59.9/85.1/118.9 tok/s (within noise; the path is prompt-only),
-short TTFT 197/237/231 vs 207/240/257 ms. The KV reserve, `POOL` and the boot are unchanged (arena 3,073 MiB: the
-FP8 workspace is 20 MiB + 16 KiB); layer 0's trellis is 6 bits, layers 1-39 are 5 and DSpark's 4, all handled.
-`validate` 8/8, `toolcheck` OK, `needle` 194,871 tok correct (71.8 s vs 74.6); not bit-exact. Rollback:
-`TF_DS_LINEAR_FP8=0` in `.env` (or the environment) and a restart; the bf16 path is untouched.
+The image carries the patch series in [`zig/patches/`](zig/patches/README.md). Each measured patch, its A/B
+numbers, its gates and its rollback switch are in the [CHANGELOG](CHANGELOG.md); the live values are in
+[`.env.example`](.env.example). The largest prefill gains on this pair are FP8 E4M3 routed-MoE (`0075`,
++19.5-22.0 % at 8K-128K) and FP8 E4M3 dense MLA projections (`0079`, +2.5-7.2 %); both are on and self-check
+against the bf16 path on their first calls. Ladder checkpoints (`0074`) make a cancelled long prefill resume from
+its last 64K rung.
 
 ## Requirements
 
@@ -189,7 +135,7 @@ decode (`live`, the default; `zig/patches/README.md`, `0065`).
 - [Memory and safety](docs/memory-and-safety.md): `CONTEXT` and `POOL`, admission, `memguard`, the head's headroom
 - [Spill v2 and KV sharding](docs/spill-and-kv-sharding.md) (ported, off by default) and [the port's settings](docs/PORT-RECIPE.md)
 - [Abliterated mode](docs/abliterated.md)
-- [Status and measurements](docs/measurements.md): what was checked, benchmarks, the engine patches' results
+- [Status and measurements](docs/measurements.md): what was checked, the official benchmarks and their history
 - [The engine](docs/zig-engine.md), [systemd](docs/systemd.md), [Hermes Agent](docs/hermes-agent.md), [fork deploys](docs/FORK-DEPLOY.md)
 - [Engine patches](zig/patches/README.md), [CHANGELOG](CHANGELOG.md), [CREDITS](CREDITS.md)
 

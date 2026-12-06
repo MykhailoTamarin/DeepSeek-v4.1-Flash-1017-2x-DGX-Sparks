@@ -35,11 +35,61 @@ to reach a length) is far easier to guess than real text: comparing two packs or
 measured speed by 30-60 % where natural prompts moved it by about 0 % (issue #92). Compare on natural prompts, and give
 the draft acceptance rate next to the speed.
 
-Served and measured on one pair of Sparks (the head also runs a desktop and ~18 small containers; the worker is otherwise
-idle). Two sets of numbers, from two tools: sparkDash (the README's tables) and `tools/bench.py`.
+Served and measured on one pair of Sparks. Two sets of numbers, from two tools: sparkDash (the README's tables) and
+`tools/bench.py`.
 
-An earlier sparkDash run, with one Spark's GPU locked at 1,800 MHz (the other at 2,200), read prose 74.6 and code 108.1
-tok/s for one stream, 140.6 and 152.7 for four, and prefill 2,008-2,062 tok/s from 4K to 64K prompts (1,877 at 256K).
+### Official sparkDash runs
+
+**Current run (2026-12-06).** Headless pair (neither Spark runs a desktop or GUI), both GPUs capped at 2,200 MHz,
+the [`.env.example`](../.env.example) configuration: `CONTEXT=1048576`, `POOL=2236416`,
+`PARALLEL=4`, `MAX_TOKENS=65536`, spill 64 GiB, FP8 MoE + dense on. Up to 4 streams, drafts on, real prose and code
+prompts:
+
+| Decode, tok/s (aggregate / per stream, TTFT) | 1 | 2 | 3 | 4 |
+| --- | --- | --- | --- | --- |
+| Prose, temp 0, thinking off, top_k 20 | 73.1 (144 ms) | 73.3 / 37.5 (247 ms) | 102.5 / 35.7 (323 ms) | 125.4 / 33.4 (411 ms) |
+| Prose, temp 0.7, thinking on, top_k 20 | 67.5 (213 ms) | 91.6 / 49.1 (354 ms) | 107.1 / 39.5 (475 ms) | 118.8 / 33.0 (572 ms) |
+| Code, temp 0, thinking off, top_k 20 | 115.9 (203 ms) | 140.0 / 75.0 (301 ms) | 155.2 / 59.1 (410 ms) | 148.8 / 43.3 (507 ms) |
+
+| Prefill, prompt tokens | 4K | 8K | 16K | 32K | 64K | 128K | 256K |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| tok/s | 2,862.4 | 3,054.1 | 3,076.5 | 3,138.6 | 3,135.3 | 2,837.4 | 2,705.1 |
+| TTFT | 1.62 s | 2.87 s | 5.52 s | 10.63 s | 21.10 s | 46.39 s | 97.10 s |
+| Prompt tokens counted | 4,117 | 8,212 | 16,407 | 32,789 | 65,557 | 131,095 | 262,163 |
+
+**Previous official run (receipts).** Head with a desktop and ~18 small containers, both GPUs at 2,200 MHz,
+`CONTEXT=524288`:
+
+| Decode, tok/s (total, per stream, TTFT) | 1 | 2 | 3 | 4 |
+| --- | --- | --- | --- | --- |
+| Prose, temp 0, thinking off | 80.7 (133 ms) | 110.6 / 56.0 (239 ms) | 133.6 / 45.4 (339 ms) | 154.0 / 39.9 (401 ms) |
+| Prose, temp 0.7, thinking on | 63.9 (214 ms) | 93.3 / 48.6 (389 ms) | 107.8 / 38.0 (515 ms) | 120.6 / 32.0 (646 ms) |
+| Code, temp 0, thinking off | 118.1 (213 ms) | 149.4 / 76.4 (290 ms) | 171.0 / 58.8 (425 ms) | 166.1 / 45.0 (516 ms) |
+
+| Prefill, prompt tokens | 4K | 8K | 16K | 32K | 64K | 128K | 256K |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| tok/s | 2,105.9 | 2,152.0 | 2,154.8 | 2,153.6 | 2,136.2 | 2,077.1 | 2,065.0 |
+| TTFT | 2.13 s | 3.99 s | 7.78 s | 15.40 s | 30.86 s | 63.28 s | 127.13 s |
+| Prompt tokens counted | 4,114 | 8,215 | 16,403 | 32,788 | 65,554 | 131,092 | 262,163 |
+
+**Difference (current vs previous):**
+
+| Prefill | 4K | 8K | 16K | 32K | 64K | 128K | 256K |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| tok/s | +35.9% | +41.9% | +42.8% | +45.7% | +46.8% | +36.6% | +31.0% |
+| TTFT | -23.9% | -28.1% | -29.0% | -31.0% | -31.6% | -26.7% | -23.6% |
+
+| Decode (aggregate) | 1 | 2 | 3 | 4 |
+| --- | --- | --- | --- | --- |
+| Prose, temp 0 | -9.4% | -33.7% | -23.3% | -18.6% |
+| Prose, temp 0.7, thinking | +5.6% | -1.8% | -0.6% | -1.5% |
+| Code, temp 0 | -1.9% | -6.3% | -9.2% | -10.4% |
+
+The prefill gain is the FP8 MoE and dense projection patches (`0075`, `0079`). The decode delta is **not a clean
+engine A/B**: the two runs used different windows (524,288 vs 1,048,576), different heads (desktop + containers vs
+headless) and different prompt sets; the pair's run-to-run decode noise is about ±2 %. An even earlier sparkDash run,
+with one Spark's GPU locked at 1,800 MHz (the other at 2,200), read prose 74.6 and code 108.1 tok/s for one stream,
+140.6 and 152.7 for four, and prefill 2,008-2,062 tok/s from 4K to 64K prompts (1,877 at 256K).
 
 **`tools/bench.py`** (thinking off, temperature 0, random-word prompts so no prefix cache is hit and the drafter has little
 to predict; medians of one or two repetitions, so differences of a few percent are noise):
@@ -55,67 +105,18 @@ The lower `bench.py` decode numbers are the prompt, not the engine: real text dr
 `bench.py` talks to `--url`, else `API_URL`, else `PORT` from the environment, else a literal `PORT` assignment in `scripts/local.sh` (8888 otherwise), so it
 follows a pair that moved the server off the recipe's default port.
 
-### Ladder checkpoints (`0074`)
+Per-patch measurements (`0074`, `0075`, `0079`, `0080`) are in the [CHANGELOG](../CHANGELOG.md); `0075`'s
+withdrawn mask-bits predecessor is recorded there too (12-04).
 
-`0074` keeps a prompt-cache state every 64K tokens during a long cold pass, so a client that cancels mid-prefill resumes from its last rung instead of restarting from 0. Measured on this pair with both GPUs capped at 2,200 MHz (current 2,190/2,184 MHz), `CONTEXT=1048576`, `POOL=2236416`, `PARALLEL=4`, `MAX_TOKENS=65536`:
-
-| 251,121-token prompt, client aborted at 90 s | develop | `0074` |
-| --- | --- | --- |
-| retry resumes at | 0 | 196,608 |
-| cached tokens | 0 | 196,608 |
-| retry TTFT | 108.58 s | 25.05 s |
-| retry prefill | 2,313 tok/s | 54,513 tokens at 2,176 tok/s |
-
-The retry is **4.34x faster**. Rungs were banked at 64K/128K/192K. Method: `tools/bench.py --suite prefill --prefill-sizes 262144 --salt ladder-ab`; the first request was aborted at 90 s by closing the socket (`bench.py`'s `--timeout` is a socket read timeout and does not cancel the engine request), then the same salt was retried after 5 s. Rank 0 logged `resumed at 196608`, `kept 1`; `/metrics` `prompt_tokens_cached_total` went 0 -> 196,608.
-
-Clean prefill on fresh servers, salt `clean-ab-2`, 3 reps, all cached 0:
-
-| tok/s | 8K | 32K | 64K | 128K |
-| --- | ---: | ---: | ---: | ---: |
-| develop | 2,206 | 2,396 | 2,414 | 2,331 |
-| `0074` | 2,207 | 2,402 | 2,418 | 2,335 |
-| delta | +0.07% | +0.3% | +0.15% | +0.2% |
-
-Decode and multi-stream: 59.34 -> 60.47 tok/s at one stream, 60.60 -> 60.88 at two, 69.37 -> 71.23 at four, aggregate 117.46 -> 120.63. These deltas (+0.5% to +2.7%) are at the scale of the pair's run-to-run noise (develop-vs-develop was -2.6% to +1.4% prefill and -1.8% decode), so they are not claimed as a gain. `tools/exact.py` was 36/36 identical; `toolcheck` and `validate` passed; no memguard, OOM or pair-broken events.
-
-### Candidate pool mask bits (`0075`)
-
-`0075` stores the candidate pool's per-row block mask one bit a block (`u32 [cap, ceil(pool_ms/32)]`) instead of one
-byte a block, so the prompt pass's mask shrinks 8x. Measured on this pair (`POOL=2236416`, window 1,048,576,
-`chunk_rows=4096`, 65 patches, spill 64, NCCL bundle, `PARALLEL=4`):
-
-| | 64 patches (`9a3a1f100bf5`) | `0075` (`5f093eacf193`) |
-| --- | ---: | ---: |
-| pool mask buffer | 512 MiB | 64 MiB |
-| pass scratch (buffers / shared regions) | 4,702 / 1,913 MiB | 4,253 / 1,800 MiB |
-| arena | 3,053 MiB | 2,940 MiB |
-| MemAvailable after load | 9.8 GiB | 10.2 GiB |
-
-The mask covers the window (`request_cap` 1,048,576 -> 131,072 blocks of 8), not `POOL`, so it is 512 MiB and not the
-1.07 GiB the patch first assumed; shared region 1 is also shared with the keys (128 MiB) and Engram's scratch, which is
-why the arena moves by 113 MiB rather than by the mask's 448 MiB. Cold prefill on fresh servers, salt `0075-ab`, 3
-reps, all cached 0:
-
-| tok/s | 8K | 32K | 64K | 128K |
-| --- | ---: | ---: | ---: | ---: |
-| 64 patches | 2,247 | 2,413 | 2,436 | 2,262 |
-| `0075` | 2,235 | 2,409 | 2,424 | 2,256 |
-| delta | -0.54% | -0.19% | -0.48% | -0.29% |
-
-`tools/exact.py` was 44/44 identical (same salt and shapes); `toolcheck` and both smoke replies passed. The two new
-kernels were checked against the u8 pair they replace and a CPU reference on 10 shapes (plain, masked, -inf blocks,
-ties, zeros, `nb` under 32 and not a multiple of 32): 40/40 checks, 0 differences. `zrec_torchlab.py`'s reference half
-needs the `tensorfold.families.deepseek_v41` Python package, which neither the repo nor the image carries, so that
-script's u8 case could not be run either.
-
-These need **Engram's tables on local disk on both Sparks**: with the head reading them over NFS (`HEAD_ENGRAM_DIR` unset
+The sparkDash runs need **Engram's tables on local disk on both Sparks**: with the head reading them over NFS (`HEAD_ENGRAM_DIR` unset
 and a remote `HF_CACHE`) a random 4 KiB read took ~940 us against ~90 us from local disk, and prefill was ~690-890 tok/s.
 BertholomusAI's figures for the earlier checkpoint on two Sparks (decode 89.8 / 59.0 / 106.6 tok/s for code / prose /
 structured, 4 streams 118.9 tok/s together, prompts at ~2,400 tok/s up to 128K) are the reference these are compared with:
-with real prompts decode is above them (one stream: prose 80.7 against 59.0, code 118.1 against 89.8; four streams:
-154.0 for prose and 166.1 for code against 118.9), and prefill is ~10-11% under them from 8K to 64K prompts (~2,136-2,155 against ~2,400 tok/s).
+with real prompts decode is above them at one stream (prose 73.1 against 59.0, code 115.9 against 89.8) and at four
+streams (125.4 prose, 148.8 code against 118.9); prefill is above them from 8K to 128K (3,054/3,139/3,135/2,837 against
+~2,400 tok/s).
 
-A needle-in-a-haystack test at `CONTEXT=524288` (`tools/bench.py --suite needle`, a passphrase hidden at 10%, 50% and 90%
+A previous needle-in-a-haystack test at `CONTEXT=524288` (`tools/bench.py --suite needle`, a passphrase hidden at 10%, 50% and 90%
 depth of a 479,012-token prompt) found it 3 of 3 times; each prefill took ~280 s (~1,710 tok/s). The head's lowest free
 memory during it was 2.67 GiB, 0.17 GiB above the 2.5 GiB floor `memguard` was set to, so a 512K window is the practical
 limit for a head that carries ~6 GiB of other software. A reported run at `CONTEXT=655360` (issue #17; 4.9 GiB free after the load on
@@ -124,48 +125,6 @@ that took a cache-hit history from 408K to 464K tokens: the head's free memory f
 the load, 4.9 at 159K tokens, 4.2 at 261K), and a larger `CONTEXT` only allows longer histories than the head can carry. Keep `CONTEXT` at 524288 or less on
 such a head, or free more of its memory first. A 100K-token prompt also ran without errors at the full
 1,048,576-token window (3.14 GiB free at the lowest) and at 524,288 tokens.
-
-### FP8 dense MLA projections (`0079`)
-
-`0079` runs the five MLA projections' prompt GEMM (`wq_a`, `wkv`, `wq_b`, `wo_a`, `wo_b`) on FP8 E4M3 tensor
-cores: a 128-row x 128-column tile (`mma.sync.m16n8k32`, 3-stage k64 `cp.async`, 2 CTAs/SM) that decodes the EXL3
-`mul1` trellis in place, the per-row quantized rows in the `perm_a_16` fragment order, and the bf16 path's
-`had_ff_post` epilogue times the row scale. The first two calls self-check against bf16 (`cos >= 0.996`,
-`rms <= 0.08`) and disarm on any error. Measured on this headless pair (image `19456b52ec91`, the same image with
-`TF_DS_LINEAR_FP8=0` vs `1`, salt per boot, all runs cached 0, spill 64, NCCL bundle, 2,190/2,184 MHz):
-
-| tok/s | 8K | 32K | 64K | 128K |
-| --- | ---: | ---: | ---: | ---: |
-| `TF_DS_LINEAR_FP8=0` | 2,688 | 2,918 | 2,943 | 2,688 |
-| `TF_DS_LINEAR_FP8=1` | **2,882** | **3,078** | **3,050** | **2,754** |
-| delta | +7.2% | +5.5% | +3.6% | +2.5% |
-
-Decode C1/m1/m2/m4 58.8/60.2/87.0/117.5 vs 59.3/59.9/85.1/118.9 tok/s; short TTFT 197/237/231 vs 207/240/257 ms.
-KV 1,901 MiB display / 0 host and `POOL=2,236,416` unchanged; arena 3,073 MiB (the FP8 workspace is 20 MiB +
-16 KiB, allocated only when the switch is on). Self-check `cos` 0.999846, `rms_rel` 1.755e-2 on both ranks;
-`validate` 8/8, `toolcheck` OK, `needle` 194,871 tok correct (71.8 s vs 74.6). Not bit-exact. The dense trellises
-are 5 bits a value on layers 1-39, 6 on layer 0 and 4 on DSpark. Rollback: `TF_DS_LINEAR_FP8=0` and a restart.
-
-### Prompt sub-phase attribution (`0080`)
-
-`0080` splits the prompt pass's `attn` bucket for `RANK1_PROFILE=2`. Measured on this pair (image
-`e67936a3ac59`, `TF_DS_LINEAR_FP8=1`, one size a boot, one cold prompt each, `cached=0`; per-chunk means,
-`--profile 2` so the absolute rates are inflated):
-
-| `attn` sub-phase | 8K | 64K | 128K | share of `attn` at 128K |
-| --- | ---: | ---: | ---: | ---: |
-| `a_in` (wq_a+wkv+q-norm) | 16.1 | 35.6 | 38.8 ms | 9.2% |
-| `a_q` (wq_b+RoPE) | 16.5 | 31.2 | 33.5 ms | 7.9% |
-| `a_x` (keys + compressor) | 3.0 | 6.1 | 6.7 ms | 1.6% |
-| `i_p` (index query/rows) | 3.1 | 5.8 | 6.4 ms | 1.5% |
-| `i_s` (index scores/top-k) | 5.8 | 55.5 | 123.9 ms | 29.3% |
-| `a_core` (FP4 sparse core) | 51.2 | 106.7 | 116.4 ms | 27.5% |
-| `a_woa` (scatter, wo_a, wo_b) | 41.7 | 90.1 | 97.7 ms | 23.1% |
-
-`attn` is 20.6/25.6/29.1 % of the chunk at 8K/64K/128K; of the pass at 128K the indexer is 8.5 % and the
-sparse core 8.0 %. The indexer scales with the history (scores x21 from 8K to 128K), the sparse core x2.3.
-Verdict in `runs/perf/next-levers-2/phase-b/REPORT.md`: the indexer's scores are a tensor-core GEMM at ~142
-TFLOPS on FP4 keys; the sparse core is the dequant/softmax-bound target for a kernel.
 
 **Engine patches** (`zig/patches/`; `zig/patches/README.md` lists them). The indexer split runs by default in chunks ending at token 131,072 or later; idle RDMA back-off is also enabled. EAQ v1.1's mixed-pack loader (`0024` + `zig/patches-inputs/0001`), its BF16 -> f32 widen (`0025` + `zig/patches-inputs/0002`) and its plain-linears row padding (`0026`, `TF_DS_PLAIN_ROWS`) are automatic. The recorded token-hash checks cover 31 prompts through 100,000 tokens, cached resumes and four concurrent streams. Each switch is a `TF_DS_*` or `TF_RDMA_*` variable, which
 `start.sh` gives to both ranks, and each was tested on its own:

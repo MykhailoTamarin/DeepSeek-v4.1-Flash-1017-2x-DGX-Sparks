@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-06 — official sparkDash run on the headless 1M-window config
+
+> This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.
+
+- README and `docs/measurements.md`: the official sparkDash tables are refreshed from a run on the headless pair
+  (image `e67936a3ac59`, both GPUs capped at 2,200 MHz) with the [`.env.example`](.env.example)
+  configuration — `CONTEXT=1048576`, `POOL=2236416`, `PARALLEL=4`, `MAX_TOKENS=65536`, spill 64 GiB, FP8 MoE and
+  dense projections on. Prefill 4K/8K/16K/32K/64K/128K/256K **2,862.4/3,054.1/3,076.5/3,138.6/3,135.3/2,837.4/2,705.1
+  tok/s** (TTFT 1.62/2.87/5.52/10.63/21.10/46.39/97.10 s); decode at 1/2/3/4 streams: prose temp 0
+  **73.1/73.3/102.5/125.4** tok/s, prose temp 0.7 thinking **67.5/91.6/107.1/118.8**, code temp 0
+  **115.9/140.0/155.2/148.8**. The previous official run (2,200 MHz, `CONTEXT=524288`, head with a desktop) and the
+  side-by-side delta are kept in `docs/measurements.md` *Official sparkDash runs*: prefill **+31.0-46.8 %**, TTFT
+  **-23.9…-31.6 %**; decode is mixed (prose temp 0.7 +5.6 % at one stream; prose temp 0 and code lower at 2-4 streams)
+  and is not a clean A/B because the windows, heads and prompt sets differ. The per-patch measurement sections moved
+  out of README and `docs/measurements.md` into the entries below.
+
 ## 2026-12-06 — prompt sub-phase timer (`0080`), Phase B attribution
 
 > This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.
@@ -14,6 +30,19 @@
   `e67936a3ac59`, `TF_DS_LINEAR_FP8=1`, one size a boot): of `attn`, at 8K/64K/128K the projections are
   54.0/47.3/40.2 %, the indexer 6.5/18.5/**30.8 %** (its scores 4.2/16.8/29.3 %), the sparse core
   37.2/32.2/27.5 %, the keys 2.2/1.9/1.6 %. Of the pass at 128K: indexer 8.5 %, sparse core 8.0 %.
+
+  | `attn` sub-phase | 8K | 64K | 128K | share of `attn` at 128K |
+  | --- | ---: | ---: | ---: | ---: |
+  | `a_in` (wq_a+wkv+q-norm) | 16.1 | 35.6 | 38.8 ms | 9.2% |
+  | `a_q` (wq_b+RoPE) | 16.5 | 31.2 | 33.5 ms | 7.9% |
+  | `a_x` (keys + compressor) | 3.0 | 6.1 | 6.7 ms | 1.6% |
+  | `i_p` (index query/rows) | 3.1 | 5.8 | 6.4 ms | 1.5% |
+  | `i_s` (index scores/top-k) | 5.8 | 55.5 | 123.9 ms | 29.3% |
+  | `a_core` (FP4 sparse core) | 51.2 | 106.7 | 116.4 ms | 27.5% |
+  | `a_woa` (scatter, wo_a, wo_b) | 41.7 | 90.1 | 97.7 ms | 23.1% |
+
+  `attn` is 20.6/25.6/29.1 % of the chunk at 8K/64K/128K; the indexer scales with the history (scores x21 from 8K to
+  128K), the sparse core x2.3.
 
 - Phase B verdict (`runs/perf/next-levers-2/phase-b/REPORT.md`): the indexer's scoring is a tensor-core GEMM
   already at ~142 TFLOPS on FP4 keys (no cheap shape axis in the kit: one `_index_score_rows` shape, RB=1,
@@ -111,7 +140,8 @@
   candidate mask (the indexer's scores are bounded by `key_elems` and the pool is applied in place), so the pool mask is
   the remaining analogue of llama.cpp PR #33495. On this pair (`POOL=2236416`, window 1,048,576, `chunk_rows=4096`,
   image `5f093eacf193`, 65 patches, spill 64, NCCL bundle, `PARALLEL=4`) the mask is 512 MiB -> 64 MiB, the pass's
-  scratch 4,702 -> 4,253 MiB (shared regions 1,913 -> 1,800 MiB) and the arena 3,053 -> 2,940 MiB: the mask is sized
+  scratch 4,702 -> 4,253 MiB (shared regions 1,913 -> 1,800 MiB), the arena 3,053 -> 2,940 MiB and MemAvailable after
+  the load 9.8 -> 10.2 GiB: the mask is sized
   from the window, not `POOL`, and region 1 is shared with the keys and Engram's scratch, so the arena moves by 113 MiB
   rather than by the mask's 448 MiB. `tools/exact.py` 44/44 identical, `toolcheck` and both smoke replies pass, cold
   prefill at 8K/32K/64K/128K 2,247/2,413/2,436/2,262 -> 2,235/2,409/2,424/2,256 tok/s (-0.5/-0.2/-0.5/-0.3 %, neutral
@@ -148,9 +178,14 @@
   2,200 MHz (current 2,190/2,184 MHz), `CONTEXT=1048576`, `POOL=2236416`, `PARALLEL=4`, `MAX_TOKENS=65536`: a
   251,121-token prompt aborted at 90 s resumed at 196,608 on the retry (196,608 cached, rungs at 64K/128K/192K),
   TTFT 108.58 s -> 25.05 s (4.34x faster; 54,513 tokens at 2,176 tok/s against 2,313 tok/s for the full pass).
-  Clean prefill 8K/32K/64K/128K was 2,206/2,396/2,414/2,331 -> 2,207/2,402/2,418/2,335 tok/s
-  (+0.07/+0.3/+0.15/+0.2%, all cached 0); decode/multi deltas (+0.5% to +2.7%) are at the scale of the pair's
-  -2.6% to +1.4% run-to-run noise. `tools/exact.py` 36/36 identical; `toolcheck` and `validate` pass.
+  Clean prefill on fresh servers, salt `clean-ab-2`, 3 reps, all cached 0: 8K/32K/64K/128K
+  2,206/2,396/2,414/2,331 -> 2,207/2,402/2,418/2,335 tok/s (+0.07/+0.3/+0.15/+0.2%). Decode and multi-stream:
+  59.34 -> 60.47 tok/s at one stream, 60.60 -> 60.88 at two, 69.37 -> 71.23 at four (aggregate 117.46 -> 120.63);
+  those (+0.5% to +2.7%) are at the scale of the pair's -2.6% to +1.4% run-to-run noise. Method:
+  `tools/bench.py --suite prefill --prefill-sizes 262144 --salt ladder-ab`; the first request was aborted at 90 s by
+  closing the socket (`bench.py`'s `--timeout` is a socket read timeout and does not cancel the engine request), then
+  the same salt was retried after 5 s. Rank 0 logged `resumed at 196608`, `kept 1`; `/metrics`
+  `prompt_tokens_cached_total` went 0 -> 196,608. `tools/exact.py` 36/36 identical; `toolcheck` and `validate` pass.
 - `zig/patches/0073-long-context-prefill.patch` (`TF_DS_PASS_ROWS` / `TF_DS_PASS_FROM`; the recipe's `PROMPT_ALIAS`,
   default 1, passes `TF_DS_PROMPT_ALIAS`): a prompt pass runs up to 4,096 rows from position 8,192 on (2,048 below it), on a 2,048-row
   resume grid, with the gate and indexer fp32 cuBLAS calls split at 2,048 rows and the host row tables sized for
