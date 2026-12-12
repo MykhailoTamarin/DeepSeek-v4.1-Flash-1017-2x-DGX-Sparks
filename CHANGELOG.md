@@ -1,7 +1,305 @@
 # Changelog
 
-## Unreleased
+## 2026-12-12 — cleanup: the served series is 66 patches; no perf artifacts
 
+- Dropped the rejected experiment patches `0076` (Engram dedup/prefetch), `0077` (FP8 MoE tuning), `0078` (96-row gu tile) and the profile-only `0080` (prompt sub-phase timer). Their switches were off/absent; no serving behavior changes.
+- Kept `0052`/`0053` even though their switches are off: `0054`/`0055` were generated on them, `0070` uses `0052`'s `fill_mid_chunk`, and `0073` imports `0053`'s `expert_prune.zig`.
+- The tree derives `exl3-tp2-4862ed41cd58` (66 patches), down from `e67936a3ac59` (70). The live serve stays on `e67936a3ac59`; no rebuild/restart. A rebuild would open a new empty spill namespace.
+- Docs: removed links to the dropped `runs/perf/` and `docs/perf/` artifacts; the measurements stay in this changelog and the README performance table.
+- Host tests: `0076` also carried a four-line `decodeLaunches` fix for `0075`; this branch does not carry it, so `zig build test` needs that fix. The image build (`install native`) is unaffected.
+
+## 2026-12-10 — kernel-branch run: `ENGRAM_AIO=0` adopted, eleven kernel investigations recorded (none adopted)
+
+> This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.
+
+- **`ENGRAM_AIO=0` adopted** (the paced reader pool instead of one Linux-AIO O_DIRECT queue; Archmonger's fork,
+  HelloTianxu's E-ENGRAM-01). Same image, A/B in both orders, `cached=0`: cold 128K prefill **44.565/44.597 s →
+  43.329/43.137 s = +2.9/+3.3 %**, each arm's two boots within 0.5 %; 8K +4.2 % on medians, 32K/64K flat; decode,
+  memory, KV and pool unchanged; no rebuild. `.env.example` and `scripts/config.sh` carry it; the upstream +19.5 %
+  came off a 1.77k tok/s baseline and does not transfer. Measured on the pair; details in this entry.
+- **The kernel harness is fixed and now the measurement base**: `parse_profile.py` summed only the top-level
+  phases, so `attn` read 0.02 ms and the `a_*` shares ran to 161,466 %; the timer records flat intervals, so the
+  pass is now `TOP + the attention group` (128K: 1,335.0 ms, `attn` 423.3 ms = 31.7 %, which closes to the bench's
+  47 s TTFT within 1 %). The capture waits for a new container before trusting `/health`, polls for the record,
+  and `--diff A.json B.json` prints the per-phase A/B table.
+- **Prompt phase shares on this image (128K, `RANK1_PROFILE=2`)**: `engram` 15.0 %, `moe` 30.0 %, `attn` 31.7 %
+  (`a_core` 116.5 ms / 27.5 % of attn, `i_s` 123.4 ms / 29.1 %), mixes 11.7 %, gathers 11.1 %.
+- **Eleven investigations, none adopted**:
+  - `perf/sparse-core-bf16`: the scalar scaffold was replaced by a real MMA kernel (256 threads, keys dequantized
+    once a 32-key block and reused by the 16 heads, `mma.m16n8k16` for QK^T and P·V, 2 CTAs/SM, engine self-check).
+    It matches the AOT on the window/sink/softmax path (**cos 1.000000, rms 7.6e-4**) but not on the compressed-KV
+    FP4 layout (15 hypotheses, cos 0.02–0.83) and is **+38 % on the pass (≈5× slower on `a_core`)**.
+  - `perf/sparse-core-fp8`: the FP8 E4M3 `m16n8k32` ceiling is **209 TFLOPS** on one Spark (bf16 104.5). The
+    sparse core is not MMA-bound, so FP8 cannot recover it.
+  - `perf/indexer-profile`: `i_s` 55.5 → 124.3 ms from 64K to 128K (4.7 → 9.4 % of the pass).
+  - `perf/indexer-batched`: the 4-row kernel is exact against a CPU reference (cos 1.0000000) but mismatched on
+    the same FP4 layout and **+0.1 % overall** when forced on.
+  - `perf/indexer-fp8`: the FP8 ceiling bounds the indexer at 1.47× (it already runs at 68 % of the bf16 ceiling).
+  - `perf/moe-tail-profile`: the 1.467× gu traffic is last-tile padding; a 96-row tile is **1.500× (worse)**, and a
+    32-row tile (1.233×) is the only traffic win.
+  - `perf/moe-smem-accum` (−2…+7 % round-trip) and `perf/moe-fp16-accum` (+2.6…2.9 % accumulator): both would
+    unlock a 96-row tile, which loses traffic → no-go.
+  - `perf/mix-fp8-probe`: the mHC mixes are 11.7 % of the pass with **zero HMMA** (2-warp fp32 kernels with
+    25–168 barriers, an iterative Sinkhorn) → no FP8 mHC.
+  - `perf/engram-kernel-probe`: Engram is 15.0 % of the pass with **58 % of it the inter-Spark exchange** → a
+    communication question, not a kernel.
+- **Performance today** (`POOL=3276800`, `ENGRAM_AIO=0`, image `e67936a3ac59`): prefill 2,918.7 / 3,154.1 /
+  3,160.6 / 2,915.4 tok/s at 8K/32K/64K/128K (`tools/bench.py`, `cached=0`); sparkDash decode prose temp 0
+  **78.5 / 109.4 / 160.0** at 1/2/4 streams, code **113.2 / 147.8 / 174.0**. `toolcheck` OK, needle 103,034 tokens
+  CORRECT. Details in [README's Performance section](README.md#performance) and
+  [`docs/measurements.md`](docs/measurements.md).
+
+## 2026-12-06 — official sparkDash run on the headless 1M-window config
+
+> This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.
+
+- README and `docs/measurements.md`: the official sparkDash tables are refreshed from a run on the headless pair
+  (image `e67936a3ac59`, both GPUs capped at 2,200 MHz) with the [`.env.example`](.env.example)
+  configuration — `CONTEXT=1048576`, `POOL=2236416`, `PARALLEL=4`, `MAX_TOKENS=65536`, spill 64 GiB, FP8 MoE and
+  dense projections on. Prefill 4K/8K/16K/32K/64K/128K/256K **2,862.4/3,054.1/3,076.5/3,138.6/3,135.3/2,837.4/2,705.1
+  tok/s** (TTFT 1.62/2.87/5.52/10.63/21.10/46.39/97.10 s); decode at 1/2/3/4 streams: prose temp 0
+  **73.1/73.3/102.5/125.4** tok/s, prose temp 0.7 thinking **67.5/91.6/107.1/118.8**, code temp 0
+  **115.9/140.0/155.2/148.8**. The previous official run (2,200 MHz, `CONTEXT=524288`, head with a desktop) and the
+  side-by-side delta are kept in `docs/measurements.md` *Official sparkDash runs*: prefill **+31.0-46.8 %**, TTFT
+  **-23.9…-31.6 %**. The per-patch measurement sections moved out of README and `docs/measurements.md` into the
+  entries below.
+- **Correction (same day): the 2/4-stream prose cells above were the `TF_DS_T25_DRAFT_CAL=0.05` collapse, not the
+  engine.** With the calibration off the same cells read prose temp 0 **78.9/107.7/132.1/152.7**, prose temp 0.7
+  **64.1/96.8/110.0/123.9**, code temp 0 **113.3/143.7/163.9/161.2** and code temp 0.7 91.1/115.1/129.2/134.1
+  (image `e67936a3ac59`, 5 reps, live config); i.e. decode within 4 % of the previous run instead of -19…-34 % at 2
+  and 4 streams. `.env`/`.env.example` now carry `TF_DS_T25_DRAFT_CAL=0`. Mechanism: one-draft shared rounds, a
+  first-observation hard set to the 0.2 floor, then a lock at zero grants (one token a round).
+  See `LOCAL.md` §3.38.
+
+## 2026-12-06 — prompt sub-phase timer (`0080`), Phase B attribution
+
+> This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.
+
+- `zig/patches/0080-prompt-subphase-timer.patch` (no switch; a `RANK1_PROFILE=2` profile): the prompt pass's
+  `attn` bucket is split into the five MLA projections' stages. `prompt.attention` marks `a_in` (wq_a + wkv +
+  q-norm), `a_q` (wq_b + RoPE), `a_x` (the window keys and the compressed layers' compressor), `a_idx` (the
+  indexer: `i_p` the query and projected rows, `i_s` the scores, pool and selection, plus the padding), `a_core`
+  (the FP4 sparse core and the output RoPE) and `a_woa` (the ring scatter, `wo_a`, `wo_b`) through a small
+  `prompt.Marks` interface `model.zig` adapts to `round.PhaseTimer` (`prompt.zig` cannot import `round.zig`).
+  The chunk's `prefill_phases_ms` reports them; unset, nothing is recorded. Measured on this pair (image
+  `e67936a3ac59`, `TF_DS_LINEAR_FP8=1`, one size a boot): of `attn`, at 8K/64K/128K the projections are
+  54.0/47.3/40.2 %, the indexer 6.5/18.5/**30.8 %** (its scores 4.2/16.8/29.3 %), the sparse core
+  37.2/32.2/27.5 %, the keys 2.2/1.9/1.6 %. Of the pass at 128K: indexer 8.5 %, sparse core 8.0 %.
+
+  | `attn` sub-phase | 8K | 64K | 128K | share of `attn` at 128K |
+  | --- | ---: | ---: | ---: | ---: |
+  | `a_in` (wq_a+wkv+q-norm) | 16.1 | 35.6 | 38.8 ms | 9.2% |
+  | `a_q` (wq_b+RoPE) | 16.5 | 31.2 | 33.5 ms | 7.9% |
+  | `a_x` (keys + compressor) | 3.0 | 6.1 | 6.7 ms | 1.6% |
+  | `i_p` (index query/rows) | 3.1 | 5.8 | 6.4 ms | 1.5% |
+  | `i_s` (index scores/top-k) | 5.8 | 55.5 | 123.9 ms | 29.3% |
+  | `a_core` (FP4 sparse core) | 51.2 | 106.7 | 116.4 ms | 27.5% |
+  | `a_woa` (scatter, wo_a, wo_b) | 41.7 | 90.1 | 97.7 ms | 23.1% |
+
+  `attn` is 20.6/25.6/29.1 % of the chunk at 8K/64K/128K; the indexer scales with the history (scores x21 from 8K to
+  128K), the sparse core x2.3.
+
+- Phase B verdict: the indexer's scoring is a tensor-core GEMM
+  already at ~142 TFLOPS on FP4 keys (no cheap shape axis in the kit: one `_index_score_rows` shape, RB=1,
+  BN=64, 1 warp), so a 2x needs different math; the sparse core is the dequant/softmax-bound kernel and the
+  better next target (it pays at every size). No kernel was written in this phase.
+
+## 2026-12-06 — FP8 E4M3 dense MLA projections (`0079`, on in the example `.env`)
+
+> This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.
+
+- `zig/patches/0079-linear-fp8.patch` (new; the code default is off, the example `.env` pins
+  `TF_DS_LINEAR_FP8=1`): the five MLA projections (`wq_a`, `wkv`, `wq_b`, `wo_a`, `wo_b`) run their prompt GEMM
+  on FP8 E4M3 tensor cores instead of the AOT Triton bf16 `_gemm`. `dense_fp8.cu` is a 128-row x 128-column tile
+  (`mma.sync.m16n8k32.e4m3`, 3-stage k64 `cp.async`, 8 warps, 2 CTAs/SM, <= 43 KiB smem, 0 spills) that decodes
+  the EXL3 `mul1` trellis in place with the same `dq_dispatch` the routed-MoE FP8 kernel uses (no fp16 `unpack`
+  pass), quantizes `rot_in`'s rows per row (`max |xh| / 448`, stored in the `perm_a_16` fragment order) and runs
+  the bf16 path's epilogue (`had_ff_post`: 128-point Hadamard, `1/sqrt(128)`, per-column `svh`, then the row
+  scale). The dense trellises are 5 bits a value on layers 1-39 (`w16` 80), 6 on layer 0 (`w16` 96) and 4 on
+  DSpark (`w16` 64); the kernel is instantiated for bits 1-6. The first two calls compare against the bf16 path
+  (`cos >= 0.996`, `rms <= 0.08`) and any non-finite value, tolerance failure or launch error disarms to bf16
+  for the process.
+
+  Measured on this headless pair (image `19456b52ec91`, the same image off vs on, salt per boot, `cached=0`,
+  spill 64, NCCL bundle, 2,190/2,184 MHz):
+
+  | 8K/32K/64K/128K | 8K | 32K | 64K | 128K |
+  | --- | --- | --- | --- | --- |
+  | `TF_DS_LINEAR_FP8=0` | 2,688 | 2,918 | 2,943 | 2,688 |
+  | `TF_DS_LINEAR_FP8=1` | **2,882** | **3,078** | **3,050** | **2,754** |
+  | gain | **+7.2 %** | **+5.5 %** | **+3.6 %** | **+2.5 %** |
+
+  Decode C1/m1/m2/m4 58.8/60.2/87.0/117.5 vs 59.3/59.9/85.1/118.9 tok/s; short TTFT 197/237/231 vs
+  207/240/257 ms. The **KV reserve and pool are unchanged** (1,901 MiB display / 0 host, `POOL=2,236,416`); the
+  arena is 3,073 MiB (the FP8 workspace is 20 MiB + 16 KiB and is only allocated when the switch is on).
+  `validate` 8/8, `toolcheck` OK, `needle` 194,871 tok correct (71.8 s vs 74.6); not bit-exact. Self-check on
+  the real layers: `cos` 0.999846, `rms_rel` 1.755e-2, `max_rel` 9.7e-4, both ranks. Bring-up (recorded so it is
+  not re-introduced): the compare's dtype flag was inverted (a bf16 output read as fp32 -> illegal address), the
+  A operand must be stored in the `perm_a_16` order, and the `m16n8k32` B registers are the two *k16 halves* of
+  one n8 column (`(d0_0, d1_0)` in `dq_dispatch`'s outputs). Rollback: `TF_DS_LINEAR_FP8=0` and a restart; the
+  bf16 path is untouched.
+
+- `.env` / `.env.example`: `TF_DS_LINEAR_FP8=1` added (measured above). `.env.example` is the tracked
+  best-performance env (AGENTS §2/§9).
+
+## 2026-12-05 — FP8 E4M3 MoE prefill (`0075`, on by default); the mask-bits patch is withdrawn
+
+> This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.
+
+- `zig/patches/0075-candidate-mask-bits.patch` **removed**. It bit-packed the candidate pool's u8 block mask
+  (`u32 [cap, ceil(pool_ms/32)]`) for a 113 MiB smaller arena and cost 0.3-0.5 % prefill. The u8 mask is back:
+  the prompt pass is 4,702 MiB of buffers in 1,913 MiB of shared regions and the arena is 3,053 MiB. The patch's
+  measurement (mask 512 -> 64 MiB; `exact` 44/44 identical; 40/40 kernel checks) is kept in `LOCAL.md` §3.24 and
+  the old changelog entry below.
+
+- `zig/patches/0075-moe-prefill-fp8.patch` (**renumbered from the branch's `0076`; on by default**,
+  `TF_DS_MOE_PREFILL_FP8=0` disables): the routed experts' prefill runs on FP8 E4M3 tensor cores. The engine's
+  `group_count`/`group_place`/work-list scheduling is kept for the bf16 path; the FP8 path builds its own work list
+  from `pick`/`wts`, feeds the reference `gu_kernel_fp8`/`dn_kernel_fp8` (EXL3 `mul1` trellis decoded with
+  **codebook 2**, per-row Cauchy-Schwarz scales, `m16n8k32`; gate+up fused, the input rotation inside the kernel),
+  and launches the shared expert as its own group because its K (4/5) differs from the routed experts' (2/3).
+  The kernels are a torch-free fatbin (vendored ExLlamaV3 headers) driven by `moe_prefill_fp8.zig`; the first
+  calls compare against the bf16 path on the real layers (`cos >= 0.996`, `rms <= 0.08`) and any error or
+  tolerance failure disarms to bf16 for the process. The scaffold's `kCbMcg=0` was wrong — `mul1` is codebook 2.
+  Host compile: 0 spills, 126-128 registers, `sm_121a`.
+
+  Measured on this headless pair (image `35c3eeadf58b`, `POOL=2236416`, `PARALLEL=4`, spill 64, NCCL bundle,
+  2,190/2,177-2,184 MHz, cold prompts, 3 reps, unique salt):
+
+  | 8K/32K/64K/128K | 8K | 32K | 64K | 128K |
+  | --- | --- | --- | --- | --- |
+  | bf16 (`TF_DS_MOE_PREFILL_FP8=0`) | 2,227 | 2,400 | 2,428 | 2,258 |
+  | FP8 | **2,694** | **2,929** | **2,954** | **2,698** |
+  | gain | **+21.0 %** | **+22.0 %** | **+21.7 %** | **+19.5 %** |
+
+  Decode 62.1 vs 61.1 tok/s; 2/4-stream aggregates 86.7/124.2 vs 89.6/123.7 tok/s; short TTFT
+  190/240/260 vs 200/240/280 ms. The **KV reserve is unchanged** (1,901 MiB display / 0 host, pool 2,236,416;
+  arena 3,053 MiB); the FP8 scratch costs ~0.1 GiB of MemAvailable (9.3-9.8/10.0 GiB). Quality: `validate` 8/8,
+  `toolcheck` OK, `needle` 194,871 tok correct (74.6 s); FP8 is **not bit-exact** (`exact` 19/44 differ,
+  recorded). Self-check on the real layers: `max_rel` 1.4-1.7e-3, `rms_rel` 3.0-3.3e-2, `cos` 0.9995.
+  Rollback: `TF_DS_MOE_PREFILL_FP8=0` in `.env` (or the environment) and a restart; the bf16 path is untouched.
+
+- `.env.example` added (tracked): the tested headless pair's values, `API_KEY=1` (the safe default; our live box
+  runs open, `0`), a header saying this is the **headless** configuration and what changes on a machine that also
+  runs a desktop. `TF_DS_MOE_PREFILL_FP8=1` is documented in `.env` and in the example.
+
+
+## 2026-12-04 — `0075` (`117932e`), the served build
+
+> This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.
+
+- `zig/patches/0075-candidate-mask-bits.patch` (always on when the pool mask is built): the candidate pool's per-row
+  block mask is one bit a block (`u32 [cap, ceil(pool_ms/32)]`) instead of one byte a block, with bit variants of
+  `pool_pick`/`apply_pool` (a word OR'd per picked block, the same -inf test and write, so the mask picks the same
+  blocks); the u8 kernels stay for the decode path and the reference tests. This engine has no F32 `[n_comp, ubatch]`
+  candidate mask (the indexer's scores are bounded by `key_elems` and the pool is applied in place), so the pool mask is
+  the remaining analogue of llama.cpp PR #33495. On this pair (`POOL=2236416`, window 1,048,576, `chunk_rows=4096`,
+  image `5f093eacf193`, 65 patches, spill 64, NCCL bundle, `PARALLEL=4`) the mask is 512 MiB -> 64 MiB, the pass's
+  scratch 4,702 -> 4,253 MiB (shared regions 1,913 -> 1,800 MiB), the arena 3,053 -> 2,940 MiB and MemAvailable after
+  the load 9.8 -> 10.2 GiB: the mask is sized
+  from the window, not `POOL`, and region 1 is shared with the keys and Engram's scratch, so the arena moves by 113 MiB
+  rather than by the mask's 448 MiB. `tools/exact.py` 44/44 identical, `toolcheck` and both smoke replies pass, cold
+  prefill at 8K/32K/64K/128K 2,247/2,413/2,436/2,262 -> 2,235/2,409/2,424/2,256 tok/s (-0.5/-0.2/-0.5/-0.3 %, neutral
+  on a fixed salt), and the new kernels match the u8 pair and a CPU reference on 10 shapes (40/40 checks, 0
+  differences).
+
+## 2026-12-02 — `develop` `c3af0ab`, the served build
+
+> This fork cuts no tags: `develop` is what the pair serves, so its commits are released here.
+
+- `scripts/local.sh.example` and `docs/configuration.md`: the measured prefill NCCL bundle — `NCCL_CROSS_NIC=0`,
+  `NCCL_MAX_NCHANNELS=8`, `NCCL_BUFFSIZE=1048576`, `NCCL_LL128_BUFFSIZE=262144` — as an exported block; `scripts/nodes.sh`
+  already forwards every exported `NCCL_*` to both ranks and keeps its own `NCCL_SOCKET_IFNAME`, `NCCL_IB_HCA` and
+  `NCCL_IB_GID_INDEX`. On this pair (image `9a3a1f100bf5`, `POOL=2236416`, `PARALLEL=4`, `SPILL_GIB=0`, 2,190/2,184 MHz,
+  salt `perf-1202`) cold prefill at 8K/32K/64K/128K went 2,207/2,398/2,415/2,333 -> 2,240/2,436/2,454/2,373 tok/s
+  (+1.5/+1.6/+1.6/+1.7%) against a second baseline boot, and 2,208/2,398/2,420/2,338 -> 2,242/2,432/2,457/2,372
+  (+1.5/+1.4/+1.5/+1.5%) against the first, reproduced on a second bundle boot (2,241/2,428/2,452/2,368); decode and short
+  TTFT were flat, `tools/exact.py` 44/44 identical, `validate`/`toolcheck` pass, `needle` 82.3 s correct, and neither rank
+  logged an NCCL, memguard, stall or pair-broken event. The bundle is superadditive: no single variable reproduces it
+  (`NCCL_CROSS_NIC=0` alone +0.1/0.0/+0.1/0.0%, `NCCL_MAX_NCHANNELS=8` +0.1/0.0/+0.5/+0.4%, the two buffers
+  +0.3/+0.6/+0.7/+0.7%, `NCHANNELS`+buffers +1.5/+1.7/+1.6/+0.1%), and `NCCL_CROSS_NIC=0` is the only one that pays at 128K.
+  `NCCL_PROTO` is left unset: `NCCL_PROTO='^LL128'` cannot be forwarded (`scripts/nodes.sh`'s allowlist refuses `^`, and
+  `./start.sh` then stops before starting anything) and `NCCL_PROTO=Simple` measured neutral. Environment only — rollback is
+  removing the four exports and restarting; no image change.
+
+- `zig/patches/0074-ladder-checkpoints.patch` (always on): a long cold prompt pass keeps a prompt-cache state every
+  64K tokens as it goes, so a client that cancels mid-prefill resumes from its last rung instead of restarting from 0.
+  Ported from TensorFold 4x PR #53 / patch `0056` by atom2ueki onto this fork's `0073`: the 4x patch uses
+  `keep_slack = window + chunk_rows`; here it is `window + resume_rows` so every rung lands on the 2,048-row cache
+  grid. Non-cancelled passes pay only the extra `snapBytes` copies. On the 4x ring an 859,192-token prompt cancelled
+  four times retained 0 tokens before; with rungs an 838,232-token prompt with two 120 s cancels banked 458,752
+  tokens (7 rungs), the next attempt resumed there and completed, and a production 859,628-token session converged
+  on first retry with later turns resuming at 858,112 and finishing in 0.6-6 s. On this pair, both GPUs capped at
+  2,200 MHz (current 2,190/2,184 MHz), `CONTEXT=1048576`, `POOL=2236416`, `PARALLEL=4`, `MAX_TOKENS=65536`: a
+  251,121-token prompt aborted at 90 s resumed at 196,608 on the retry (196,608 cached, rungs at 64K/128K/192K),
+  TTFT 108.58 s -> 25.05 s (4.34x faster; 54,513 tokens at 2,176 tok/s against 2,313 tok/s for the full pass).
+  Clean prefill on fresh servers, salt `clean-ab-2`, 3 reps, all cached 0: 8K/32K/64K/128K
+  2,206/2,396/2,414/2,331 -> 2,207/2,402/2,418/2,335 tok/s (+0.07/+0.3/+0.15/+0.2%). Decode and multi-stream:
+  59.34 -> 60.47 tok/s at one stream, 60.60 -> 60.88 at two, 69.37 -> 71.23 at four (aggregate 117.46 -> 120.63);
+  those (+0.5% to +2.7%) are at the scale of the pair's -2.6% to +1.4% run-to-run noise. Method:
+  `tools/bench.py --suite prefill --prefill-sizes 262144 --salt ladder-ab`; the first request was aborted at 90 s by
+  closing the socket (`bench.py`'s `--timeout` is a socket read timeout and does not cancel the engine request), then
+  the same salt was retried after 5 s. Rank 0 logged `resumed at 196608`, `kept 1`; `/metrics`
+  `prompt_tokens_cached_total` went 0 -> 196,608. `tools/exact.py` 36/36 identical; `toolcheck` and `validate` pass.
+- `zig/patches/0073-long-context-prefill.patch` (`TF_DS_PASS_ROWS` / `TF_DS_PASS_FROM`; the recipe's `PROMPT_ALIAS`,
+  default 1, passes `TF_DS_PROMPT_ALIAS`): a prompt pass runs up to 4,096 rows from position 8,192 on (2,048 below it), on a 2,048-row
+  resume grid, with the gate and indexer fp32 cuBLAS calls split at 2,048 rows and the host row tables sized for
+  8,192; the Engram read-ahead is sized by the next pass, and a stepped pass runs on while nothing else waits.
+  `TF_DS_PROMPT_ALIAS=1` puts the pass's large scratch in five shared regions: 1.9 GiB a node at 4,096 rows instead
+  of 4.6 (the 2,048-row build's 2.5). Ported from BertholomusAI's two-node branch `deepseek-v41-zig-tp2`
+  v0.7.1-v0.7.5 (commits `3bb1d042d`, `6456bf12d`, `42bcdeb97`, `1ec959ee0`, `37b7d2651`, `3befde133`,
+  `bfa786f42`, `3b902fd21`); on their pair prompt 93,335 tokens went 2,136 -> 2,355 tok/s (+10%) and 128K
+  2,428 -> 2,547 (+5%). The spill tier's block size stays 2,048 (the existing store) and the prompt cache's grid is
+  that same 2,048-row resume grid, not the 4,096-row pass rows: a pass runs 4,096 rows, but its kept states land on
+  the 2,048 grid, so a cache gridded on the pass rows would pass over a state kept at 6,144 (or 2,048). Extents stay
+  4,096-aligned, so at `CONTEXT=1048576` / `MAX_TOKENS=65536` two full-window requests need `POOL >= 2236416`.
+  Measured on this pair at `POOL=2236416`, `PROMPT_ALIAS=1`: prefill 8K 2,040 -> 2,177 tok/s (+6.7%), 32K
+  2,075 -> 2,367 (+14.0%), 64K 1,884 -> 2,092 (+11.0%), 128K 1,842 -> 2,022 (+9.8%); TTFT down 6-12%. A cold
+  re-measure on a fresh server with a different prompt set: 8K 2,133, 32K 2,327, 64K 2,388, 128K 2,277 tok/s, every
+  request `cached 0`, 0 errors (that machine ran 12-14% faster than the A/B's after run, so the A/B is the honest
+  code-only figure). The cache's grid is what makes the hits work: a state kept at 6,144 or 2,048 is found in memory,
+  and the durable tier's longest point is asked for at all - on the 4,096 grid the tier's probe capped at 118,784, so
+  a 120,832-token point was never requested. The same prompts after a restart: 128K 1.39 s (120,832 cached) instead
+  of 66.57 s cold, 64K 1.25 s instead of 32.53 s.
+- `zig/patches/0060-long-session-cache.patch` (unsharded placement, with or without spill): a cached prefix no longer
+  evicts itself when its continuation needs more than half the pool and a separate copy cannot fit. Under pressure it
+  grows in place, invalidating only idle states in the overwritten tail; live streams and loading restores are
+  protected, and shared-prefix forks still copy when room exists. On a pair a controlled growing request went from
+  0 cached tokens / 132.220 s to 282624 cached / 0.835 s; a shared-prefix test preserved 282624 tokens and returned
+  the same output-token hash as a cold run, and the longer branch then restored 296960 tokens from spill. Replies
+  matched the cold run's token hash in the tested case; this does not establish bit-identity for every workload. This
+  is a partial fix: it helps when the prefix has room after it, while a prefix at the pool end can still fall back to
+  a full prefill. The root cause — restore/keep placement reserving only the prefix, not the full continuation — is a
+  follow-up. Unsharded only: #27 and #75 stay open. Includes three placement regressions (the claim test is not
+  in this branch). Ported from PR #115 by aaa4xu, renumbered 0063 -> 0060 for this fork's series (applies after
+  0059, before 0064).
+- `zig/patches/0039-display-kv.patch` (recipe setting `DISPLAY_KV_MIB`, off by default): the KV caches go on the
+  framebuffer a headless GB10 reserves at boot (a DRM dumb buffer on the card node, mapped above host pages in one
+  span), so those bytes leave the host's `MemAvailable`; the tensors that fit go there, the rest stay on host pages.
+  With `KV_SHARD=1` each rank's owner planes (its part's compressed codes and scales) are placed on the reserve
+  first. Ported back onto this branch's series: the patch applies after `0038` as `0039`, and two `model.zig` hunks
+  of `0053-expert-prune-cap.patch` are re-anchored onto its layout (`const max_world` before `Model`, the prune
+  methods after `makeCaches`). Measured on this pair at `POOL=5218304`/`DISPLAY_KV_MIB=1792`: 1,791 MiB a rank on
+  the reserve, 852 MiB left on host, `tools/exact.py` 39/39 identical.
+- `DISPLAY_KV_CARD` is resolved per rank from `/dev/dri/by-path` unless set: `cardN` is not a stable name (the pair
+  renumbered `card0` → `card1` on 11-06 and back on 11-16), so `start.sh` asks each Spark for its nvidia card and
+  passes that node to that rank's container (`--device CARD:CARD:rw`), refusing before anything is stopped if it
+  cannot find one.
+- `zig/patches/0070-restore-after-drop.patch`, `0071-durable-lookup-reasons.patch` and
+  `0072-restore-after-drop-test.patch` (`0070` acts with `SPILL_GIB`): a prompt pass whose kept state its own
+  placement gave away for room asks the durable tier once, with its disk lookup open, and resumes at the durable
+  point instead of computing the prompt from 0; a second loss the same way prefills as before, so a store that
+  cannot serve the point does not loop. `0071` names why a durable lookup missed (`disk_queries`,
+  `disk_rejected_*`), and `0072` adds host tests on the fake tier. By **Phan Quý Nguyên
+  ([NguyenPhan2810](https://github.com/NguyenPhan2810))**, pull request #136.
+- `zig/patches/0054-keyed-draft.patch` (`TF_DS_T26_KEYED_DRAFT=1`, off) and `0055-device-draw.patch`
+  (`TF_DS_T27_DEVICE_DRAW=1`, off): the drafter takes the sampler's keyed Gumbel noise, and a sampled round draws
+  on the device instead of copying the logits to the host. Both are opt-in; unset, the engine is bit-identical.
+  On the author's engine line sampled prose rose 4.6% at temperature 0.7 and 7.2% at 1.0 (`0054`), and sampled
+  code 2.4% and prose 1.6% (`0055`); neither is measured on this recipe's image. `0052-prefill-slice.patch` and
+  `0053-expert-prune-cap.patch` come with them as the prerequisites their diffs were generated on: both are off
+  by default, and `0053` is **lossy** if `TF_DS_T13_EXPERT_PRUNE` / `_CAP` are set, so leave those unset. By
+  **Lukasz Raczylo ([lukaszraczylo](https://github.com/lukaszraczylo))**, pull requests #107-#110.
 - `start.sh` warns when `GRAPHS=1` and the pool (`POOL`, else `CONTEXT`) is not a multiple of 4096. A round's context
   bucket is capped at the pool (`round.zig` `bucketFor`), and an off-grid cap gives the indexer an `_index_score` tile
   count the kit has no captured variant for: at `CONTEXT=400000` a prompt past 262,144 positions failed with
