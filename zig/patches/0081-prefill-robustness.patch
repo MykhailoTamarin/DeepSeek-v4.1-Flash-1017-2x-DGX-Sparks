@@ -1,0 +1,66 @@
+# 0077-prefill-robustness: an aborted stretch capture joins its side/prefetch forks before
+# cuStreamEndCapture (the body's error, not CUDA 904), and a draft pass graph the cache owns is
+# not freed under a live map entry when its first launch fails.
+#
+# Ported from bertholomus/TensorFold a8ff91e07 (issue #31) and the 4-Spark kit's 0040. Neither
+# changes a reply's bits; they matter under cancelled prefills/graph captures and after a failed
+# draft graph launch.
+#
+# Test: cancel a long cold prompt mid-capture, then run a normal request (no 904/stuck fork);
+# exact 44/44; a forced draft-graph launch failure if reproducible.
+diff --git a/zig/src/families/dsv41/draft.zig b/zig/src/families/dsv41/draft.zig
+index 4c1297221..108ca8545 100644
+--- a/zig/src/families/dsv41/draft.zig
++++ b/zig/src/families/dsv41/draft.zig
+@@ -167,8 +167,9 @@ pub const PassGraphs = struct {
+         };
+         var graph = try cuda.graph.endCapture(e.s);
+         defer graph.deinit();
+-        var exec = try graph.instantiate();
+-        errdefer exec.deinit();
++        const exec = try graph.instantiate();
++        // The cache owns exec from here, including when the first launch fails: a failed launch leaves the handle
++        // for the cache to destroy later instead of freeing it under a live map entry.
+         try g.map.put(g.gpa, key, exec);
+         try exec.launchOn(e.s);
+     }
+diff --git a/zig/src/families/dsv41/round.zig b/zig/src/families/dsv41/round.zig
+index e7816c92a..12029f057 100644
+--- a/zig/src/families/dsv41/round.zig
++++ b/zig/src/families/dsv41/round.zig
+@@ -1459,13 +1459,7 @@ pub const Graphs = struct {
+         }
+         const start = cy.*;
+         try cuda.graph.beginCapture(e.s, .thread_local);
+-        stretch(e, rd, ch, cs, rings, cy, li, end, null) catch |err| {
+-            if (cuda.graph.endCapture(e.s)) |got| {
+-                var x = got;
+-                x.deinit();
+-            } else |_| {}
+-            return err;
+-        };
++        stretch(e, rd, ch, cs, rings, cy, li, end, null) catch |err| return endAbortedCapture(e, rd, err);
+         var graph = try cuda.graph.endCapture(e.s);
+         defer graph.deinit();
+         var exec = try graph.instantiate();
+@@ -1481,6 +1475,20 @@ pub const Graphs = struct {
+     }
+ };
+ 
++/// Closes an aborted stretch capture: joins the side/prefetch forks the body opened before its error struck (a no-op
++/// per fork when none is open), ends the capture discarding its graph, and returns the body's own error. Without the
++/// joins, cuStreamEndCapture reports 904 (unjoined work) instead of err: the reported 904 masks the real cause, and
++/// the stuck fork then breaks every later request's waits.
++fn endAbortedCapture(e: *const Engine, rd: *Round, err: anyerror) anyerror {
++    rd.joinSide(e) catch {};
++    rd.joinPrefetch(e) catch {};
++    if (cuda.graph.endCapture(e.s)) |got| {
++        var x = got;
++        x.deinit();
++    } else |_| {}
++    return err;
++}
++
+ /// A round's errors after which the ranks cannot go on together: the ring or the communicator dead (RingFailed,
+ /// CommAborted), a decode round's ring transfers out of their fixed order or row lists (RingOrder, ShardRingOrder,
+ /// BadRingRows: a sized send may be in flight with no receive, or the peer waits in a collect), a prompt chunk's Engram

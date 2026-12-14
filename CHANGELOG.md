@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-14 — adopt `0081-prefill-robustness`, T26/T27 off; 27-branch perf run recorded
+
+- **`0081-prefill-robustness` adopted** (ported from bertholomus/TensorFold `a8ff91e07`, issue #31, and the 4-Spark `0040`). An aborted stretch capture now joins its side/prefetch forks before `cuStreamEndCapture`, so a cancelled long prefill reports the body's own error instead of CUDA 904 and does not leave a stuck fork; a draft graph the cache owns is not freed under a live map entry. Tested on `e6f03f0d54ad`: three 157,103-token cold prefills cancelled mid-capture (no 904/stuck fork), the next request `DEPLOYMENT OK`, full 157K request completed; `exact --streams 4` 31 cases/0 failed, `toolcheck`, `validate` 8/8, `needle 128K` CORRECT. No reply bits change.
+- **`TF_DS_T26_KEYED_DRAFT=0`, `TF_DS_T27_DEVICE_DRAW=0` adopted** (they had been 1 since 11-13). Sampled A/B (temp 0.7, top_k 20, 5×256 tok): off 58.46/83.15/116.37 tok/s at 1/2/4 streams vs on 57.66/83.12/114.71 and 57.23/82.54/114.61 — the author's +4.6–7.2 % does not reproduce on this EAQ v1 pair; off is equal-or-better. Greedy unchanged.
+- **Image `e6f03f0d54ad`** = 66 patches + `0081` (was `4862ed41cd58`). The rebuild opens a new empty `native-spill-*` namespace (`keep_builds=1`); the worker image is copied by `prepare.sh`.
+- **The 27-branch perf run (12-14) is recorded**: 1 keep (`0081`), 7 config rejects (`PASS_FROM=0`, `ENGRAM_LEAD`, `SOLO_OVERHEAD`, `NO_COPIES`, `ROUND_MS`, `rdma-poll-every`; T26/T27 off is the seventh policy change), 1 settled reject (`moe-96row-accum`), 4 blocked (`indexer-rb2` AOT variant, `sparse-core-fp4`, `indexer-fp4`, `rdma-gpudirect` peer-memory), 14 needs-follow-up. Evidence: `perf/*` branches' `runs/perf/<branch>/REPORT.md` and `docs/perf/PERF-RUN-RESULTS-2026-12-14.md` on `perf/plan-2026-12-13`. `LOCAL.md` §5/§6.2/§6.1 carry the numbers.
+
 ## 2026-12-12 — cleanup: the served series is 66 patches; no perf artifacts
 
 - Dropped the rejected experiment patches `0076` (Engram dedup/prefetch), `0077` (FP8 MoE tuning), `0078` (96-row gu tile) and the profile-only `0080` (prompt sub-phase timer). Their switches were off/absent; no serving behavior changes.
