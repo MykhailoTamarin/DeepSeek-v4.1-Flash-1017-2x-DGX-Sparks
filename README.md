@@ -141,6 +141,28 @@ python3 tools/validate.py http://<head-address>:8888 --model DeepSeek-V4.1-Flash
 API_URL=http://<head-address>:8888 python3 tools/toolcheck.py    # also needle.py (a passphrase in ~195k tokens), end_of_turn.py
 ```
 
+## Switching between the two supported models
+
+The recipe serves the **new 1214 EXL3 v3** pack by default and also supports the **earlier 1017 EAQ v1** pack.
+You switch with one setting in `.env` (or `MODEL_ID` in the environment / `scripts/local.sh`):
+
+| Model | `.env` line | Checkpoint | Engram tables |
+| --- | --- | --- | --- |
+| **1214 EXL3 v3 (default)** | leave `MODEL_ID` unset/commented | `Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw` @ `8aa45ea4` | `deepseek-ai/DeepSeek-V4.1-Flash-1214` @ `1589ebaa` |
+| **1017 EAQ v1** | `MODEL_ID=Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw` | `Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw` @ `45ee5d0f` | `deepseek-ai/DeepSeek-V4.1-Flash-1017` @ `1bae0e10` |
+
+To serve the earlier 1017 EAQ v1 model instead, add this line to `.env`:
+
+```bash
+MODEL_ID=Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw
+```
+
+Its revision and the matching 1017 Engram are derived automatically from `MODEL_ID`. To switch back to the 1214
+default, remove or comment out that line. Then run `./start.sh restart` (use `./scripts/prepare.sh` first if the selected
+model's files are not cached yet; each model keeps its own revision-keyed cache/rank-cache/Engram folders, so switching
+back does not re-download the other one). EAQ v1.1 is not supported. The two packs have different weights, so don't
+compare their outputs bit-for-bit.
+
 ## Main settings
 
 Settings come from the environment, `scripts/local.sh` or `.env`; every setting and its default is in
@@ -153,7 +175,7 @@ Settings come from the environment, `scripts/local.sh` or `.env`; every setting 
 | `PARALLEL` | 4 | requests at once (the family was measured at 4) |
 | `THINKING`, `REASONING_EFFORT` | 1, empty | think first unless a request turns it off; the default effort |
 | `DRAFTS` | 1 | the checkpoint's DSpark draft blocks (drafted replies equal plain ones) |
-| `MODEL_ID` | `Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw` | the default 1214 EXL3 v3 pack; set `Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw` for the earlier 1017 EAQ v1 pack (revision and Engram resolve automatically) |
+| `MODEL_ID` | `Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw` | model selector; set `Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw` for the earlier 1017 EAQ v1 pack — see [Switching between the two supported models](#switching-between-the-two-supported-models) |
 | `ABLIT` | 0 | `1` applies the Keys overlay ([abliterated mode](docs/abliterated.md)) |
 | `API_KEY` | 0 | `1` makes rank 0 require a key; the API is open on the network by default |
 | `HOST`, `PORT`, `SERVED_NAME` | 0.0.0.0, 8888, `DeepSeek-V4.1-Flash-1214` | |
