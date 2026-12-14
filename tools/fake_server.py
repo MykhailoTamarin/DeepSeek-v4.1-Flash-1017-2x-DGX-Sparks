@@ -857,7 +857,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=18888)
-    ap.add_argument("--model", default="DeepSeek-V4.1-Flash-1017")
+    ap.add_argument("--model", default="DeepSeek-V4.1-Flash-1214")
     ap.add_argument("--parallel", type=int, default=8)
     ap.add_argument("--context", type=int, default=1048576, help="the window one request may use")
     ap.add_argument("--pool", type=int, default=0, help="total pool positions (default: the context)")

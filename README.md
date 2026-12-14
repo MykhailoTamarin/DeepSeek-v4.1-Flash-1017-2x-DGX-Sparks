@@ -1,4 +1,4 @@
-<h1 align="center">DeepSeek-V4.1-Flash-1017 EXL3 on 2x DGX Sparks with TensorFold</h1>
+<h1 align="center">DeepSeek-V4.1-Flash-1214 EXL3 on 2x DGX Sparks with TensorFold</h1>
 
 <p align="center">
   <sub>by <a href="https://x.com/MiaAI_lab">Mia's AI Lab</a></sub>
@@ -7,15 +7,15 @@
   <a href="https://x.com/MiaAI_lab" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin:0 8px;vertical-align:middle;"><img src="https://img.shields.io/badge/Follow%20me%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" alt="Follow Mia on X" height="28" style="height:28px;width:auto;vertical-align:middle;border:0;" /></a>
 </p>
 
-Serve **DeepSeek-V4.1-Flash-1017** from two NVIDIA DGX Sparks (GB10, 128 GB each, linked by their ConnectX-7 ports)
+Serve **DeepSeek-V4.1-Flash-1214** from two NVIDIA DGX Sparks (GB10, 128 GB each, linked by their ConnectX-7 ports)
 through an OpenAI-compatible API, with the full **1,048,576-token window**, **image input**, tool calling, thinking on
 or off, and **DSpark** speculative decoding from the checkpoint's own draft blocks, using
 [TensorFold](https://github.com/ashhart/TensorFold)'s native Zig engine and the 2.9 bit EXL3 quantization
-[`Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw`](https://huggingface.co/Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw)
-(196 GiB; its model card has no perplexity or KL measurement against the unquantized model). EAQ v1 is the recommended
-pack; the experimental EAQ v1.1 pack is opt-in with `EAQ_V1_1=1`.
+[`Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw`](https://huggingface.co/Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw)
+(~198 GiB, 41 shards, `mul1` EXL3 v3; Engram's tables are the unquantized shards 47/48 of its 1214 base model).
+The earlier 1017 EAQ v1 pack remains available by setting `MODEL_ID=Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw`.
 
-- **API:** OpenAI-compatible, model id `DeepSeek-V4.1-Flash-1017`, port 8888.
+- **API:** OpenAI-compatible, model id `DeepSeek-V4.1-Flash-1214`, port 8888.
 - **Engine:** TensorFold native (Zig 0.17.0), BertholomusAI's `dsv41` family at TP=2, one rank on each Spark.
 - **One command** on the first Spark: `./start.sh` sets up both Sparks and starts both ranks; `./stop.sh` stops them.
 - **Optional:** a [systemd user service](docs/systemd.md) to supervise both ranks (you copy and enable it; the recipe installs nothing),
@@ -89,7 +89,9 @@ numbers, its gates and its rollback switch are in the [CHANGELOG](CHANGELOG.md);
 [`.env.example`](.env.example). The largest prefill gains on this pair are FP8 E4M3 routed-MoE (`0075`,
 +19.5-22.0 % at 8K-128K) and FP8 E4M3 dense MLA projections (`0079`, +2.5-7.2 %); both are on and self-check
 against the bf16 path on their first calls. Ladder checkpoints (`0074`) make a cancelled long prefill resume from
-its last 64K rung.
+its last 64K rung. `0082-exl3-v3-plain-f16` (with `zig/patches-inputs/0003`) loads the 1214 EXL3 v3 pack's plain
+F16/BF16 linears (compressor, indexer, sliced Engram `wkv`) and its renamed Markov-head tensors; old EXL3 packs
+take the unchanged path.
 
 ## Requirements
 
@@ -121,13 +123,13 @@ DRY_RUN=1 ./start.sh                              # prints what it would do; cha
 `WORKER` is the worker's ssh target. The ranks talk over the route to it: if it is on another network than the link, set
 `FABRIC_PEER` to the worker's CX7 address. The worker needs no copy of this repository.
 
-The first run sets up both Sparks ([what it does](docs/how-it-works.md)): the image on each (two Zig builds, ~6 minutes on a Spark), the checkpoint (196 GiB)
+The first run sets up both Sparks ([what it does](docs/how-it-works.md)): the image on each (two Zig builds, ~6 minutes on a Spark), the checkpoint (~198 GiB)
 and Engram's tables (~203 GB) downloaded on the head, the kit checked, both ranks' weight files written, Engram's tables
 and rank 1's weight file on the worker's disk. Later starts load ~98 GiB of weights on each Spark. `start.sh` shows each
-step and the server's log, runs a smoke test through both ranks, and prints `DeepSeek-V4.1-Flash-1017 is now LIVE!
+step and the server's log, runs a smoke test through both ranks, and prints `DeepSeek-V4.1-Flash-1214 is now LIVE!
 on port 8888` with the endpoint.
 
-Any OpenAI client works with `base_url = "http://<head-address>:8888/v1"` and the model `DeepSeek-V4.1-Flash-1017`.
+Any OpenAI client works with `base_url = "http://<head-address>:8888/v1"` and the model `DeepSeek-V4.1-Flash-1214`.
 The model thinks before it answers unless a request turns thinking off, so give replies enough `max_tokens`.
 
 ```bash
@@ -135,7 +137,7 @@ The model thinks before it answers unless a request turns thinking off, so give 
 ./stop.sh                                                # stop both ranks and free their GPU memory
 docker logs -f dsv41-1017-exl3-tf                        # rank 0's log (here)
 ssh <worker> docker logs -f dsv41-1017-exl3-tf           # rank 1's log (why it exited, if it did)
-python3 tools/validate.py http://<head-address>:8888 --model DeepSeek-V4.1-Flash-1017   # text, thinking, tools, image, long prompt
+python3 tools/validate.py http://<head-address>:8888 --model DeepSeek-V4.1-Flash-1214   # text, thinking, tools, image, long prompt
 API_URL=http://<head-address>:8888 python3 tools/toolcheck.py    # also needle.py (a passphrase in ~195k tokens), end_of_turn.py
 ```
 
@@ -151,10 +153,10 @@ Settings come from the environment, `scripts/local.sh` or `.env`; every setting 
 | `PARALLEL` | 4 | requests at once (the family was measured at 4) |
 | `THINKING`, `REASONING_EFFORT` | 1, empty | think first unless a request turns it off; the default effort |
 | `DRAFTS` | 1 | the checkpoint's DSpark draft blocks (drafted replies equal plain ones) |
-| `EAQ_V1_1` | 0 | `1` switches to the experimental EAQ v1.1 pack |
+| `MODEL_ID` | `Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw` | the default 1214 EXL3 v3 pack; set `Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw` for the earlier 1017 EAQ v1 pack (revision and Engram resolve automatically) |
 | `ABLIT` | 0 | `1` applies the Keys overlay ([abliterated mode](docs/abliterated.md)) |
 | `API_KEY` | 0 | `1` makes rank 0 require a key; the API is open on the network by default |
-| `HOST`, `PORT`, `SERVED_NAME` | 0.0.0.0, 8888, `DeepSeek-V4.1-Flash-1017` | |
+| `HOST`, `PORT`, `SERVED_NAME` | 0.0.0.0, 8888, `DeepSeek-V4.1-Flash-1214` | |
 | `MIN_AVAIL_GIB`, `MEMGUARD_GIB` | 112, 2.5 | the memory `start.sh` demands, and the floor under which `scripts/memguard.sh` kills a rank |
 | `SPILL_GIB`, `KV_SHARD`, `POOL` | 0 (off), 0 (off), empty | [spill v2 and KV sharding](docs/spill-and-kv-sharding.md) |
 | `DISPLAY_KV_MIB` | 0 (off) | **headless only** (`0039`): MiB of the GB10's display reservation to put the KV caches on (whole 16 MiB steps up to 2032); the shipped example uses `2032` with `POOL=3276800` (1,827 MiB on the reserve, 957 MiB in normal memory). A Spark running a desktop, or display KV off, leaves it 0 |
@@ -215,15 +217,15 @@ third-party parts keep theirs ([`NOTICE`](NOTICE)).
 
 ## Credits
 
-- **[DeepSeek](https://huggingface.co/deepseek-ai)**: DeepSeek-V4.1-Flash-1017, its weights, its DSpark draft blocks, its
+- **[DeepSeek](https://huggingface.co/deepseek-ai)**: DeepSeek-V4.1-Flash-1214, its weights, its DSpark draft blocks, its
   Engram tables and its reference inference code (MIT).
-- **Mia's AI Lab** ([Mia-AiLab](https://huggingface.co/Mia-AiLab)): the EAQ v1 EXL3 2.9 bpw quantization served by default,
+- **Mia's AI Lab** ([Mia-AiLab](https://huggingface.co/Mia-AiLab)): the 1214 EXL3 v3 2.9 bpw quantization served by default,
+  [`Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw`](https://huggingface.co/Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw)
+  (MIT), the earlier 1017 EAQ v1 pack
   [`Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw`](https://huggingface.co/Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw)
-  (MIT), the experimental EAQ v1.1 pack
-  [`Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1.1-2.9-bpw`](https://huggingface.co/Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1.1-2.9-bpw)
-  (opt-in with `EAQ_V1_1=1`), the earlier release
+  (selectable with `MODEL_ID`), the earlier 1017 release
   [`Mia-AiLab/DeepSeek-V4.1-Flash-EXL3-2.9bpw`](https://huggingface.co/Mia-AiLab/DeepSeek-V4.1-Flash-EXL3-2.9bpw) whose
-  per-tensor widths they equal, and the chat template (`model/chat_template.jinja`, written for that earlier release).
+  per-tensor widths they equal, and the official 1214 chat template (`model/chat_template.jinja`).
 - **[turboderp](https://github.com/turboderp-org)**: [ExLlamaV3](https://github.com/turboderp-org/exllamav3), the EXL3 format
   and its quantizer (MIT).
 - **[drowzeys](https://huggingface.co/drowzeys)**: authored the optional [Keys abliteration overlay and Mia EAQ 2.9 bpw
@@ -283,7 +285,7 @@ third-party parts keep theirs ([`NOTICE`](NOTICE)).
 - **Coinupbtc** also authored `zig/patches/0027` (the text before a reply's tool calls) and `0028` (a request's own text never becomes a
   control token), in [#44](https://github.com/MiaAI-Lab/DeepSeek-v4.1-Flash-1017-2x-DGX-Sparks/pull/44) and [#43](https://github.com/MiaAI-Lab/DeepSeek-v4.1-Flash-1017-2x-DGX-Sparks/pull/43).
 - **Qingchen Yu** ([markyu0401](https://github.com/markyu0401)) authored the check that the ranks' Engram folders match before a stop, in [#64](https://github.com/MiaAI-Lab/DeepSeek-v4.1-Flash-1017-2x-DGX-Sparks/pull/64).
-- **Mykhailo Tamarin** ([MykhailoTamarin](https://github.com/MykhailoTamarin)) authored the EAQ v1.1 support (`EAQ_V1_1=1`), in [#57](https://github.com/MiaAI-Lab/DeepSeek-v4.1-Flash-1017-2x-DGX-Sparks/pull/57).
+- **Mykhailo Tamarin** ([MykhailoTamarin](https://github.com/MykhailoTamarin)) authored the mixed-pack loader patches (originally for EAQ v1.1), in [#57](https://github.com/MiaAI-Lab/DeepSeek-v4.1-Flash-1017-2x-DGX-Sparks/pull/57).
 - **Robert Wojciechowski** ([wojo](https://github.com/wojo)) authored the GLM-5.3-Flash recipe's spill tier and KV sharding that
   `zig/patches/0011` to `0022` port, the port's scripts, and `zig/patches/0023` (also his [#40](https://github.com/MiaAI-Lab/DeepSeek-v4.1-Flash-1017-2x-DGX-Sparks/pull/40)); **[BadAd84](https://github.com/BadAd84)**
   authored the spill block tier's design and checks there.

@@ -62,13 +62,13 @@ The hardware, link, ssh, Docker, disk and NFS setup the recipe needs. The README
   leave `HEAD_NFS_SERVER` empty. Set `PREPARE=0` too: `scripts/prepare.sh` assumes a complete cache and would start downloading
   the 196 GiB checkpoint into a partial one.
 
-The former default checkpoint revision `6d54be4f` no longer resolves on the Hub. The default now pins `45ee5d0f` (EAQ v1); `EAQ_V1_1=1` pins `aee640e2` (EAQ v1.1). Changing revisions changes the Hugging Face snapshot path and may require another 196 GiB download. Keep an existing local snapshot only by explicitly setting `MODEL_REVISION` and using the documented cached/offline preparation flow.
+The default pins `8aa45ea4` (DeepSeek-V4.1-Flash-1214 EXL3 v3); the earlier 1017 EAQ v1 pack is selected with `MODEL_ID=Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw` (pinned to `45ee5d0f`). Changing revisions changes the Hugging Face snapshot path and may require another ~198 GiB download. Keep an existing local snapshot only by explicitly setting `MODEL_REVISION` and using the documented cached/offline preparation flow.
 
 ## What gets downloaded
 
-The checkpoint: `Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw` (39 shards, routed experts at 3 bits a
-  weight, 2 bits in layers 18-22, attention at 5, shared experts at 4-5, head at 6, DSpark blocks at 4; the vision tower
-  and the DSpark blocks are in it; the revision is pinned in `scripts/config.sh`), plus Engram's two tables, unquantized, from
-  `deepseek-ai/DeepSeek-V4.1-Flash-1017` @ `1bae0e10` (shards 47 and 48, ~203 GB; the quantization leaves them out).
-  `EAQ_V1_1=1` switches to `Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1.1-2.9-bpw` @ `aee640e2` (39 shards, ~196 GiB;
-  27 indexer/compressor linears are BF16 and load as plain BF16 linears through patch `0024`'s mixed-pack loader)
+The checkpoint: `Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw` (41 shards, ~198 GiB, routed experts at 3 bits a
+  weight, 2.5 bits in layers 18-25, attention at 5, shared experts at 4-5, head at 6, DSpark blocks at 4; the vision
+  tower and the DSpark blocks are in it; several compressor/indexer/Engram linears are plain F16; the revision is pinned
+  in `scripts/config.sh`), plus Engram's two tables, unquantized, from
+  `deepseek-ai/DeepSeek-V4.1-Flash-1214` @ `1589ebaa` (shards 47 and 48, ~203 GB; the quantization leaves them out).
+  Setting `MODEL_ID=Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw` switches to the earlier 1017 EAQ v1 pack @ `45ee5d0f` (39 shards, ~196 GiB, with `deepseek-ai/DeepSeek-V4.1-Flash-1017` @ `1bae0e10` for Engram)

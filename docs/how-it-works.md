@@ -7,10 +7,10 @@
 1. checks docker, the GPU, ssh and the link;
 2. builds the image from `zig/Dockerfile` (the pinned engine plus the inputs' tools) and copies it to the worker;
 3. downloads the checkpoint and Engram's two shards (with their index and config) at their pinned revisions, and checks the
-   shards' sizes (`VERIFY_SHA=1` also their sha256, as the model card lists them: the 1017 tables are new, the older
-   release's must not be used);
+   shards' sizes (`VERIFY_SHA=1` also their sha256, as the model card lists them: the 1214/1017 tables are checked
+   against their release);
 4. fetches the kit at `KIT_REF`, makes its four RoPE tables and the image routing bias from the checkpoint, and checks every
-   file against the kit's MANIFEST (the image bias may differ: it is 1017's own);
+   file against the kit's MANIFEST (the image bias may differ: it is made from the served checkpoint);
 5. writes Engram's token map and rank 0's weight file from the checkpoint (no GPU), and the folder rank 0 serves (the
    checkpoint's files linked, with `model/chat_template.jinja`: the release ships its chat format as `encoding/encoding.py`,
    which the server cannot run);

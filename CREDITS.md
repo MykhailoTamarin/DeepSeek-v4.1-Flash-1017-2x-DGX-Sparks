@@ -6,16 +6,15 @@ License 2.0 ([`LICENSE`](LICENSE)); [`NOTICE`](NOTICE) carries the notices that 
 
 ## Model and weights
 
-- **[DeepSeek-V4.1-Flash-1017](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017)** by
+- **[DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214)** by
   [DeepSeek](https://huggingface.co/deepseek-ai): the model, its weights (MIT, Copyright (c) 2023 DeepSeek), its DSpark
   draft blocks and its reference inference code. Engram's two n-gram tables are read unquantized from DeepSeek's own
   shards 47 and 48 of this release; `scripts/prepare.sh` downloads them.
-- **[`Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw`](https://huggingface.co/Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw)**
-  by Mia's AI Lab ([Mia-AiLab](https://huggingface.co/Mia-AiLab)) (MIT): the EAQ v1 EXL3 quantization this recipe serves
-  by default (experimental; its model card measures no quality against the source model). The experimental EAQ v1.1 pack
-  [`Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1.1-2.9-bpw`](https://huggingface.co/Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1.1-2.9-bpw)
-  is opt-in with `EAQ_V1_1=1`; its model card says EAQ v1 stays the recommended pack. The weights are not part of this
-  repository.
+- **[`Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw`](https://huggingface.co/Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw)**
+  by Mia's AI Lab ([Mia-AiLab](https://huggingface.co/Mia-AiLab)) (MIT): the EXL3 v3 quantization this recipe serves by
+  default. The earlier
+  [`Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw`](https://huggingface.co/Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw)
+  is selectable with `MODEL_ID`. The weights are not part of this repository.
 - **[`Mia-AiLab/DeepSeek-V4.1-Flash-EXL3-2.9bpw`](https://huggingface.co/Mia-AiLab/DeepSeek-V4.1-Flash-EXL3-2.9bpw)** by
   Mia's AI Lab: the earlier EXL3 release whose per-tensor widths both EAQ packs equal (46,702 comparable tensors, by
   its model card), and the checkpoint the dsv41 family's two-node recipe was written against.
@@ -71,14 +70,14 @@ License 2.0 ([`LICENSE`](LICENSE)); [`NOTICE`](NOTICE) carries the notices that 
   [hecisaza/DeepSeek-V4.1-Flash-1017-4x-DGX-Sparks-TensorFold](https://github.com/hecisaza/DeepSeek-V4.1-Flash-1017-4x-DGX-Sparks-TensorFold)
   (commit [`10c4c7c`](https://github.com/hecisaza/DeepSeek-V4.1-Flash-1017-4x-DGX-Sparks-TensorFold/commit/10c4c7c21679f920aa2780d25a0019989ff284af)); unchanged below the header this recipe
   added, except for the connection check Mia's AI Lab added, so a server that is down exits 2, not 1.
-- **EAQ v1.1 support** (`EAQ_V1_1=1`) was authored by **Mykhailo Tamarin** ([MykhailoTamarin](https://github.com/MykhailoTamarin))
+- **Mixed-pack loader patches** (originally for EAQ v1.1) were authored by **Mykhailo Tamarin** ([MykhailoTamarin](https://github.com/MykhailoTamarin))
   in [pull request #57](https://github.com/MiaAI-Lab/DeepSeek-v4.1-Flash-1017-2x-DGX-Sparks/pull/57) (Apache-2.0):
   **`zig/patches/0024-mixed-pack.patch`** and **`zig/patches-inputs/0001-mixed-pack-rank-cache.patch`** (the EAQ v1.1 mixed
   pack: the rank-cache planner plans a BF16 `.weight` linear where an EXL3 pack has trellis/suh/svh, and the engine runs
   it as a plain BF16 linear through the vision tower's cuBLAS `linearBf16`), **`zig/patches/0025-widen-bf16.patch`** and
   **`zig/patches-inputs/0002-widen-bf16.patch`** (widen a BF16 checkpoint tensor to the f32 entry the loaders plan for
   it; EAQ's eight `attn.indexer.weights_proj.weight` are BF16), **`zig/patches/0026-plain-rows.patch`** (a mixed pack's
-  plain linears over a fixed row count, `TF_DS_PLAIN_ROWS`), the `EAQ_V1_1` setting and its pins, the second checkout's
+  plain linears over a fixed row count, `TF_DS_PLAIN_ROWS`), the pins, the second checkout's
   patches in `zig/Dockerfile`, and `scripts/test_mixed_pack_patch.py`. His patches `0009`, `0011` and `0012` were
   renumbered `0024`-`0026` and rebased after the port's series by Mia's AI Lab.
 - **[TensorFold](https://github.com/ashhart/TensorFold)** by Ash Hart ([ashhart](https://github.com/ashhart)) and the

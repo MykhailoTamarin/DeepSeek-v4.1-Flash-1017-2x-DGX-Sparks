@@ -30,7 +30,7 @@ def arg(name, default):
 
 
 URL = args[0].rstrip("/") if args and not args[0].startswith("--") else "http://127.0.0.1:8888"
-MODEL = arg("--model", "DeepSeek-V4.1-Flash-1017")
+MODEL = arg("--model", "DeepSeek-V4.1-Flash-1214")
 SAVE = arg("--save", None)
 COMPARE = arg("--compare", None)
 failed = []

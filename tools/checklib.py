@@ -31,7 +31,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-DEFAULT_MODEL = "DeepSeek-V4.1-Flash-1017"
+DEFAULT_MODEL = "DeepSeek-V4.1-Flash-1214"
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 WORDS = ("time year people way day man thing woman life child world school state family student group country "
          "problem hand part place case week company system program question work government number night point "

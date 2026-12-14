@@ -1,0 +1,170 @@
+diff --git a/zig/src/families/dsv41/checkpoint.zig b/zig/src/families/dsv41/checkpoint.zig
+index f7770d2..38bea9b 100644
+--- a/zig/src/families/dsv41/checkpoint.zig
++++ b/zig/src/families/dsv41/checkpoint.zig
+@@ -65,7 +65,8 @@ pub const Shards = struct {
+     }
+ };
+ 
+-/// A loader key split into its fields: "name|dtype" (plain) or "prefix|cols|rows|part" (an EXL3 part).
++/// A loader key split into its fields: "name|dtype" (plain), "prefix|cols|rows|weight" (a sliced plain linear) or
++/// "prefix|cols|rows|part" (an EXL3 part).
+ const Key = struct {
+     name: []const u8,
+     dtype: ?DType = null,
+@@ -87,7 +88,9 @@ const Key = struct {
+             return .{ .name = f[0], .dtype = d };
+         }
+         if (n != 4) return error.BadKey;
+-        return .{ .name = f[0], .exl3 = true, .cols = try range(f[1]), .rows = try range(f[2]), .part = f[3] };
++        const part = f[3];
++        const plain_slice = std.mem.eql(u8, part, "weight");
++        return .{ .name = f[0], .exl3 = !plain_slice, .cols = try range(f[1]), .rows = try range(f[2]), .part = part };
+     }
+ 
+     /// "None" or Python's "(a, b)".
+@@ -117,12 +120,33 @@ fn dtypeOf(d: st.DType) !DType {
+ 
+ const Source = struct { t: st.Tensor, name: []const u8 };
+ 
++/// The 1214 EXL3 v3 checkpoints rename the Markov head tensors to markov_w1 / markov_w2; the loader keeps its old
++/// names. Resolve the requested name to the one the shard holds.
++fn actualName(sh: *const Shards, name: []const u8, buf: []u8) ![]const u8 {
++    if (sh.names.get(name) != null) return name;
++    const old_embed = ".markov_head.embed.weight";
++    const old_head = ".markov_head.head.weight";
++    const alt = if (std.mem.endsWith(u8, name, old_embed))
++        try std.fmt.bufPrint(buf, "{s}.markov_head.markov_w1.weight", .{name[0 .. name.len - old_embed.len]})
++    else if (std.mem.endsWith(u8, name, old_head))
++        try std.fmt.bufPrint(buf, "{s}.markov_head.markov_w2.weight", .{name[0 .. name.len - old_head.len]})
++    else
++        return name;
++    return if (sh.names.get(alt) != null) alt else name;
++}
++
+ fn source(sh: *const Shards, k: Key, buf: []u8) !Source {
+-    const name = if (!k.exl3) k.name else blk: {
++    const name = if (!k.exl3) blk: {
++        if (std.mem.eql(u8, k.part, "weight")) break :blk try std.fmt.bufPrint(buf, "{s}.weight", .{k.name});
++        break :blk k.name;
++    } else blk: {
+         const tail = if (std.mem.eql(u8, k.part, "tr")) "trellis" else if (std.mem.eql(u8, k.part, "suh")) "suh" else if (std.mem.eql(u8, k.part, "svh")) "svh" else return error.BadKey;
+-        break :blk try std.fmt.bufPrint(buf, "{s}.{s}", .{ k.name, tail });
++        const raw = try std.fmt.bufPrint(buf, "{s}.{s}", .{ k.name, tail });
++        break :blk raw;
+     };
+-    return .{ .t = sh.get(name) orelse return error.MissingTensor, .name = name };
++    var nb: [256]u8 = undefined;
++    const actual = try actualName(sh, name, &nb);
++    return .{ .t = sh.get(actual) orelse return error.MissingTensor, .name = actual };
+ }
+ 
+ /// The layout `key` reads into.
+@@ -139,6 +163,10 @@ pub fn describe(sh: *const Shards, key: []const u8) !Slice {
+         } else if (std.mem.eql(u8, k.part, "suh")) {
+             if (k.rows) |r| out.shape[0] = r[1] - r[0];
+         } else if (k.cols) |c| out.shape[0] = c[1] - c[0];
++    } else if (std.mem.eql(u8, k.part, "weight")) {
++        if (s.t.rank != 2) return error.UnexpectedTensor;
++        if (k.cols) |c| out.shape[0] = c[1] - c[0];
++        if (k.rows) |r| out.shape[1] = r[1] - r[0];
+     }
+     var n: usize = out.dtype.size();
+     for (out.shape[0..out.rank]) |d| n *= d;
+@@ -177,6 +205,20 @@ pub fn readFrom(sh: *const Shards, key: []const u8, bytes: ?[]const u8, out: []u
+     if (out.len != want.bytes) return error.BadSize;
+     if (!k.exl3) {
+         const from = try dtypeOf(t.dtype);
++        if (std.mem.eql(u8, k.part, "weight")) {
++            if (k.dtype != null and k.dtype.? != from) return error.UnsupportedConversion;
++            if (t.rank != 2) return error.UnexpectedTensor;
++            const n_total = t.dim(0);
++            const k_total = t.dim(1);
++            const c = k.cols orelse [2]usize{ 0, n_total };
++            const r = k.rows orelse [2]usize{ 0, k_total };
++            if (c[1] > n_total or r[1] > k_total) return error.BadKey;
++            const es = from.size();
++            const src_row = k_total * es;
++            const dst_row = (r[1] - r[0]) * es;
++            for (c[0]..c[1]) |row| @memcpy(out[(row - c[0]) * dst_row ..][0..dst_row], t.bytes[row * src_row + r[0] * es ..][0..dst_row]);
++            return;
++        }
+         if (k.dtype == null or k.dtype.? == from) return @memcpy(out, t.bytes);
+         if (from == .f16 and k.dtype.? == .f32) return widenHalf(t.bytes, out);
+         if (from == .bf16 and k.dtype.? == .f32) return widenBFloat(t.bytes, out);
+diff --git a/zig/src/families/dsv41/plan.zig b/zig/src/families/dsv41/plan.zig
+index ab8966f..8d27ab6 100644
+--- a/zig/src/families/dsv41/plan.zig
++++ b/zig/src/families/dsv41/plan.zig
+@@ -113,8 +113,8 @@ pub fn restPair(e: usize, n_routed: usize) u32 {
+ 
+ /// One tensor a rank loads: the loader's key, the dtype it is stored in (null: the checkpoint's own), and for an EXL3
+ /// trellis its K / 16 and N / 16 when the split fixes them.
+-/// plain: a mixed pack's float linear (EAQ v1.1 stores 27 indexer/compressor linears as BF16 `.weight` instead of
+-/// trellis/suh/svh), with its [n, k] for the rank cache's validation. A pack without those tensors plans EXL3 as before.
++/// plain: a mixed/v3 pack's float linear (a BF16/F16 `.weight` instead of trellis/suh/svh), with its [n, k] for the
++/// rank cache's validation. A pack without those tensors plans EXL3 as before.
+ pub const Want = struct {
+     key: []const u8,
+     dtype: ?DType = null,
+@@ -157,24 +157,30 @@ const Builder = struct {
+     }
+ 
+     fn exl3(b: *Builder, prefix: []const u8, cols: ?[2]usize, rows: ?[2]usize, k: ?usize, n: ?usize) !void {
+-        // A mixed pack's float linear: the checkpoint holds one BF16 `.weight` [n, k] where an EXL3 pack holds
+-        // trellis/suh/svh. Only whole, replicated linears are taken this way; a split linear keeps its parts.
+-        if (b.shards) |sh| if (cols == null and rows == null) {
++        // A mixed/v3 pack's float linear: the checkpoint holds one BF16/F16 `.weight` [n, k] where an EXL3 pack holds
++        // trellis/suh/svh. A split linear slices that matrix (cols: output rows, rows: input columns).
++        if (b.shards) |sh| {
+             var pb: [256]u8 = undefined;
+             const name = try std.fmt.bufPrint(&pb, "{s}.weight", .{prefix});
+             if (sh.get(name)) |t| {
+-                if (t.rank == 2 and t.dtype == .bf16) {
++                if (t.rank == 2 and (t.dtype == .bf16 or t.dtype == .f16)) {
+                     var kb: [256]u8 = undefined;
++                    const n_out: usize = if (cols) |c| c[1] - c[0] else t.shape[0];
++                    const k_in: usize = if (rows) |r| r[1] - r[0] else t.shape[1];
++                    const key = if (cols == null and rows == null)
++                        try plainKey(&kb, name, null)
++                    else
++                        try partKey(&kb, prefix, cols, rows, "weight");
+                     try b.out.append(b.a, .{
+-                        .key = try b.a.dupe(u8, try plainKey(&kb, name, null)),
++                        .key = try b.a.dupe(u8, key),
+                         .plain = true,
+-                        .n = t.shape[0],
+-                        .k = t.shape[1],
++                        .n = n_out,
++                        .k = k_in,
+                     });
+                     return;
+                 }
+             }
+-        };
++        }
+         const k16: ?usize = if (rows) |r| (r[1] - r[0]) / 16 else if (k) |x| x / 16 else null;
+         const n16: ?usize = if (cols) |c| (c[1] - c[0]) / 16 else if (n) |x| x / 16 else null;
+         for ([_][]const u8{ "tr", "suh", "svh" }) |part| {
+diff --git a/zig/src/families/dsv41/rank_cache_main.zig b/zig/src/families/dsv41/rank_cache_main.zig
+index bafd5d4..1a2656e 100644
+--- a/zig/src/families/dsv41/rank_cache_main.zig
++++ b/zig/src/families/dsv41/rank_cache_main.zig
+@@ -51,7 +51,7 @@ pub fn main(init: std.process.Init) !u8 {
+     const cfg = try dsv41.Config.read(a, io, args[1]);
+     var sh = try dsv41.checkpoint.Shards.open(gpa, io, args[1]);
+     defer sh.close(io);
+-    // A mixed pack (EAQ v1.1) plans its BF16 `.weight` linears as plain entries instead of EXL3 parts.
++    // A mixed/v3 pack plans its BF16/F16 `.weight` linears as plain entries instead of EXL3 parts.
+     const want = try dsv41.plan.wantsShards(a, cfg, split, dspark, &sh);
+ 
+     // every entry's layout first, and from the layouts the index: a missing tensor or a layout the split does not
+@@ -71,7 +71,7 @@ pub fn main(init: std.process.Init) !u8 {
+         if (x.dtype) |d| bad = bad or d != s.dtype;
+         if (x.k16) |k| bad = bad or dim(s.*, 0) != k;
+         if (x.n16) |n| bad = bad or dim(s.*, 1) != n;
+-        if (x.plain) bad = bad or s.rank != 2 or s.dtype != .bf16 or s.shape[0] != x.n or s.shape[1] != x.k;
++        if (x.plain) bad = bad or s.rank != 2 or (s.dtype != .bf16 and s.dtype != .f16) or s.shape[0] != x.n or s.shape[1] != x.k;
+         if (bad) {
+             std.debug.print("{s}: the checkpoint's {t} {any} is not the split's\n", .{ x.key, s.dtype, s.shape[0..s.rank] });
+             return 1;

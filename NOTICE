@@ -1,4 +1,4 @@
-DeepSeek-V4.1-Flash-1017 EXL3 2.9 bpw on 2x DGX Spark with TensorFold
+DeepSeek-V4.1-Flash-1214 EXL3 2.9 bpw on 2x DGX Spark with TensorFold
 Copyright 2026 MiaAI-Lab
 
 This project's own code, scripts and documentation are licensed under the Apache License, Version 2.0 (see
@@ -28,11 +28,13 @@ The DeepSeek-V4.1 kernel kit (BertholomusAI's two-node recipe)
   kit/KIT-LICENSES.md lists (Triton: MIT; PyTorch's attention kernel: BSD-3-Clause, on NVIDIA CUTLASS: BSD-3-Clause;
   the EXL3 format of ExLlamaV3 by turboderp: MIT). scripts/prepare.sh fetches it; it is not part of this repository.
 
-DeepSeek-V4.1-Flash-1017
-  https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017
+DeepSeek-V4.1-Flash-1214
+  https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214
   Copyright (c) 2023 DeepSeek. MIT License. Engram's tables (shards 47 and 48) are downloaded by scripts/prepare.sh,
   not distributed here.
 
+DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw
+  https://huggingface.co/Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw
 DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw
   https://huggingface.co/Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw
   By Mia's AI Lab (Mia-AiLab). MIT License. The weights are downloaded by scripts/prepare.sh, not distributed here.

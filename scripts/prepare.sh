@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Prepare two Sparks to serve Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw (EAQ v1; EAQ_V1_1=1 for the
-# experimental v1.1 pack) with TensorFold's native engine. The
+# Prepare two Sparks to serve Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw (the 1214 EXL3 v3 pack; the earlier
+# 1017 EAQ v1 pack is selected with MODEL_ID=Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw) with TensorFold's native engine. The
 # checkpoint, the kit and the served folder land on this Spark; the worker reads them over NFS:
 #   1. preflight: docker and the GPU on both Sparks, key-based ssh, the link between them
 #   2. the engine image on this Spark (zig/Dockerfile: BertholomusAI's TensorFold fork at TF_REF plus zig/patches, and
 #      the inputs' tools of the fork's four-node branch at INPUTS_REF, on BASE_IMAGE), then on the worker
 #      (docker save | docker load: only what it lacks is stored)
-#   3. the checkpoint into HF_CACHE (~196 GiB, resumable), at its pinned revision, and Engram's two tables, the base
+#   3. the checkpoint into HF_CACHE (~198 GiB, resumable), at its pinned revision, and Engram's two tables, the base
 #      model's shards 47 and 48 (~203 GB) with its index and config, at theirs
 #   4. the kernel kit: BertholomusAI's kit/ at KIT_REF, its RoPE tables and image routing bias made from the checkpoint,
-#      every file checked against its MANIFEST (the image bias is 1017's own: the one file allowed to differ)
+#      every file checked against its MANIFEST (the image bias is the checkpoint's own: the one file allowed to differ)
 #   5. Engram's token map, rank 0's weight file (~106 GB, here) and the folder rank 0 serves (the checkpoint's files
 #      linked, beside model/chat_template.jinja), from the checkpoint, no GPU
 #   6. a read-only NFS volume of this Spark's HF_CACHE on the worker, checked: every file a rank reads, by size
@@ -19,7 +19,7 @@
 # checkpoint's model card lists (a few minutes of reading 203 GB).
 # ABLIT=1 applies Keys' matching Mia EAQ 2.9 bpw overlay in a separate folder. Requires your Hugging Face read token
 # (HF_TOKEN or hf auth login) AND access to https://huggingface.co/drowzeys/keys-DeepSeek-V4.1-Flash-1017-Abliterated;
-# EAQ_V1_1 must be 0 (the default).
+# use the legacy 1017 EAQ v1 MODEL_ID above.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
 source ./scripts/config.sh
@@ -105,15 +105,15 @@ log "Image $IMAGE identical on both Sparks"
 # ---------------------------------------------------------------- 3. the checkpoint and Engram's tables
 command -v hf >/dev/null || die "the Hugging Face CLI ('hf') is not installed on this Spark: pip install -U huggingface_hub"
 avail=$(df -B1 --output=avail "$HF_CACHE" | tail -1)
-# A checkpoint that is not in the cache under MODEL_ID's name and revision is downloaded whole (196 GiB). The cache is keyed by the
-# repo's name, so a copy downloaded under another name (the repo was renamed from ...-1017-EAQ-v1-2.9-bpw to ...-1017-EXL3-EAQ-v1-2.9-bpw) or
-# another revision does not count: refuse here when the disk cannot hold it, instead of filling the disk half way (docs/measurements.md)
+# A checkpoint that is not in the cache under MODEL_ID's name and revision is downloaded whole (~198 GiB). The cache is keyed by the
+# repo's name, so a copy downloaded under another name or revision does not count: refuse here when the disk cannot hold it, instead of
+# filling the disk half way (docs/measurements.md)
 if [[ ! -f "$(model_cache_dir)/snapshots/$(snapshot_rev)/model.safetensors.index.json" ]]; then
-  (( avail > 215 * 1024 ** 3 )) || die "$MODEL_ID @ $(snapshot_rev | cut -c1-8) is not in $HF_CACHE/hub yet and only $(( avail / 1024 ** 3 )) GiB are free there; it is 196 GiB. If you already have this checkpoint under another repo name or revision, set MODEL_ID and MODEL_REVISION in scripts/local.sh to what $HF_CACHE/hub holds (scripts/local.sh.example); otherwise free the disk"
+  (( avail > 215 * 1024 ** 3 )) || die "$MODEL_ID @ $(snapshot_rev | cut -c1-8) is not in $HF_CACHE/hub yet and only $(( avail / 1024 ** 3 )) GiB are free there; it is ~198 GiB. If you already have this checkpoint under another repo name or revision, set MODEL_ID and MODEL_REVISION in scripts/local.sh to what $HF_CACHE/hub holds (scripts/local.sh.example); otherwise free the disk"
   (( avail > 420 * 1024 ** 3 )) ||
-    warn "$(( avail / 1024 ** 3 )) GiB free in $HF_CACHE: the checkpoint (196 GiB), Engram's tables (203 GB) and rank 0's weight file (~106 GB) need ~505 GB"
+    warn "$(( avail / 1024 ** 3 )) GiB free in $HF_CACHE: the checkpoint (~198 GiB), Engram's tables (203 GB) and rank 0's weight file (~106 GB) need ~505 GB"
 fi
-log "Downloading $MODEL_ID${MODEL_REVISION:+ @ ${MODEL_REVISION:0:8}} into $HF_CACHE/hub (196 GiB the first time; resumes)"
+log "Downloading $MODEL_ID${MODEL_REVISION:+ @ ${MODEL_REVISION:0:8}} into $HF_CACHE/hub (~198 GiB the first time; resumes)"
 if ! hf download "$MODEL_ID" ${MODEL_REVISION:+--revision "$MODEL_REVISION"} --cache-dir "$HF_CACHE/hub" >/dev/null; then
   [[ -n "$MODEL_REVISION" && -f "$(model_cache_dir)/snapshots/$MODEL_REVISION/model.safetensors.index.json" ]] ||
     die "$MODEL_ID: the download failed"
@@ -130,22 +130,29 @@ if ! hf download "$ENGRAM_ID" ${ENGRAM_REVISION:+--revision "$ENGRAM_REVISION"} 
   warn "$ENGRAM_ID: could not reach Hugging Face; using the files already here"
 fi
 ESNAP="$(engram_cache_dir)/snapshots/$(engram_rev)"
-# the 1017 tables are new: the shards of the older release must not be used (the card lists these sizes and sha256)
+# the 1214/1017 tables: the shards of the older release must not be used (the cards list these sizes and sha256; both
+# releases have the same shard sizes)
 declare -A want_size=([model-00047-of-00048.safetensors]=101535150936 [model-00048-of-00048.safetensors]=101537926640)
-declare -A want_sha=([model-00047-of-00048.safetensors]=76a05106ece259be83d1bfea0dcb54f23377864ee60fd321690f35e6698a2af5
-                     [model-00048-of-00048.safetensors]=9dc51433e195bc78b5ad846b68643cc0351d3b174e5e4309222d3b7402c83afd)
+declare -A want_sha=([model-00047-of-00048.safetensors]=d2f2b00b1913d0c508acee1c04051c648ce9dcf4e0328702fc5f0ed4d14dc7bf
+                     [model-00048-of-00048.safetensors]=56f2a0e34e77d02ced3a9a25569283b1836dd0480faeb5c26811d9fdb70e9ead)
+case "$ENGRAM_ID" in
+  deepseek-ai/DeepSeek-V4.1-Flash-1017)
+    want_sha=([model-00047-of-00048.safetensors]=76a05106ece259be83d1bfea0dcb54f23377864ee60fd321690f35e6698a2af5
+              [model-00048-of-00048.safetensors]=9dc51433e195bc78b5ad846b68643cc0351d3b174e5e4309222d3b7402c83afd) ;;
+esac
 for f in model.safetensors.index.json config.json "${shards[@]}"; do [[ -s "$ESNAP/$f" ]] || die "$ENGRAM_ID: $ESNAP/$f is missing"; done
-if [[ "$ENGRAM_ID" == deepseek-ai/DeepSeek-V4.1-Flash-1017 ]]; then
-  for f in "${shards[@]}"; do
-    [[ -n "${want_size[$f]:-}" ]] || continue
-    [[ "$(stat -L -c %s "$ESNAP/$f")" == "${want_size[$f]}" ]] ||
-      die "$f is $(stat -L -c %s "$ESNAP/$f") bytes, not the 1017 release's ${want_size[$f]}: remove $ESNAP and download again"
-    if [[ "${VERIFY_SHA:-0}" == 1 ]]; then
-      log "sha256 of $f"
-      [[ "$(sha256sum "$ESNAP/$f" | cut -d' ' -f1)" == "${want_sha[$f]}" ]] || die "$f does not match the model card's sha256"
-    fi
-  done
-fi
+case "$ENGRAM_ID" in
+  deepseek-ai/DeepSeek-V4.1-Flash-1214|deepseek-ai/DeepSeek-V4.1-Flash-1017)
+    for f in "${shards[@]}"; do
+      [[ -n "${want_size[$f]:-}" ]] || continue
+      [[ "$(stat -L -c %s "$ESNAP/$f")" == "${want_size[$f]}" ]] ||
+        die "$f is $(stat -L -c %s "$ESNAP/$f") bytes, not the release's ${want_size[$f]}: remove $ESNAP and download again"
+      if [[ "${VERIFY_SHA:-0}" == 1 ]]; then
+        log "sha256 of $f"
+        [[ "$(sha256sum "$ESNAP/$f" | cut -d' ' -f1)" == "${want_sha[$f]}" ]] || die "$f does not match the model card's sha256"
+      fi
+    done ;;
+esac
 log "Engram: $ESNAP ($(du -shL "$ESNAP" | cut -f1))"
 # a container's view of HF_CACHE (the snapshot's files are links into ../../blobs)
 in_hf() { docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$HF_CACHE:/hf" "$@"; }
@@ -215,7 +222,7 @@ if [[ ! -s "$KIT_DIR/kit/vision/gate_bias_vl.safetensors" ]]; then
   in_hf --entrypoint python3 "$IMAGE" $TOOLS/make_bias_vl.py "$SNAP_C" "$KIT_IN/vision/gate_bias_vl.safetensors" >/dev/null ||
     die "could not make the image routing bias: does $MODEL_ID hold the gates' bias_vl tensors?"
 fi
-# every file MANIFEST lists, by sha256; the image bias is 1017's own, so it alone may differ from the release the kit was made for
+# every file MANIFEST lists, by sha256; the image bias is the checkpoint's own, so it alone may differ from the release the kit was made for
 bad=(); n=0
 while read -r sum path; do
   n=$((n + 1))
@@ -223,7 +230,7 @@ while read -r sum path; do
   [[ "$(sha256sum "$KIT_DIR/kit/$path" | cut -d' ' -f1)" == "$sum" ]] || bad+=("differs: $path")
 done < "$KIT_DIR/kit/MANIFEST"
 for b in "${bad[@]}"; do [[ "$b" == "differs: vision/gate_bias_vl.safetensors" ]] || die "the kit does not check out ($b): $KIT_DIR/kit/MANIFEST"; done
-log "Kit: $((n - ${#bad[@]})) of $n files match MANIFEST$( (( ${#bad[@]} )) && echo "; the image bias is 1017's own")"
+log "Kit: $((n - ${#bad[@]})) of $n files match MANIFEST$( (( ${#bad[@]} )) && echo "; the image bias is the checkpoint's own")"
 
 # ---------------------------------------------------------------- 5. token map, rank 0's weight file, the served folder
 mkdir -p "$DATA_DIR/rank-cache"
@@ -235,7 +242,7 @@ tm=$(sha256sum "$DATA_DIR/dsv41_token_map.json" | cut -d' ' -f1)
 if [[ "$tm" == "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["token_map_sha256"])' "$KIT_DIR/kit/engram.json")" ]]; then
   log "Token map: the same bytes the kit's Engram fixtures were recorded with"
 else
-  warn "the token map ($tm) differs from the kit's recorded one: the 1017 tokenizer is not the one the kit was recorded with (the map has the config's compressed-vocabulary size, which make_token_map.py checks)"
+  warn "the token map ($tm) differs from the kit's recorded one: the checkpoint's tokenizer is not the one the kit was recorded with (the map has the config's compressed-vocabulary size, which make_token_map.py checks)"
 fi
 # the weight file the engine looks for: its name carries the index's hash (tf-dsv41-rank-cache --index-only)
 want=$(in_hf --entrypoint bash "$IMAGE" -c "tf-dsv41-rank-cache $SNAP_C /tmp/x 0 2 --index-only | sha256sum | cut -c1-20")

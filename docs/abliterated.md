@@ -1,12 +1,14 @@
 # Abliterated mode
 
-Optional: `ABLIT=1` applies the matching Keys overlay by drowzeys on top of the default EAQ v1 pack.
+Optional: `ABLIT=1` applies the matching Keys overlay by drowzeys on top of the legacy 1017 EAQ v1 pack.
 
 `ABLIT` accepts **`0` or `1`** (default `0`). Set it in the environment, `scripts/local.sh` or `.env`.
-`ABLIT=0` serves the stock checkpoint (`MODEL_ID`/`MODEL_REVISION`; the default is Mia EAQ v1 2.9 bpw).
-`ABLIT=1` keeps the **EAQ v1** 2.9 bpw checkpoint and applies `exl3_wo_b_l10_35_mia29.safetensors` from
-[`drowzeys/keys-DeepSeek-V4.1-Flash-1017-Abliterated`](https://huggingface.co/drowzeys/keys-DeepSeek-V4.1-Flash-1017-Abliterated);
-it is refused when `EAQ_V1_1=1`, so leave `EAQ_V1_1=0` (the default) for it.
+`ABLIT=0` serves the stock checkpoint (`MODEL_ID`/`MODEL_REVISION`; the default is the 1214 EXL3 v3 pack).
+`ABLIT=1` requires the **earlier 1017 EAQ v1** 2.9 bpw checkpoint: set
+`MODEL_ID=Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw` (its revision and 1017 Engram resolve automatically).
+It applies `exl3_wo_b_l10_35_mia29.safetensors` from
+[`drowzeys/keys-DeepSeek-V4.1-Flash-1017-Abliterated`](https://huggingface.co/drowzeys/keys-DeepSeek-V4.1-Flash-1017-Abliterated),
+and is refused for any other checkpoint.
 This repository supplies overlays, not a full checkpoint. The recipe uses its **matching Mia 2.9 bpw** overlay and
 `apply_mia29_wo_b_graft.py`; the FP8, LibertAI 3.5 bpw and Jayleaton 2.8 bpw sidecars are for other packs.
 

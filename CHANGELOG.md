@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-12-14 — repoint the recipe to DeepSeek-V4.1-Flash-1214 EXL3 v3; drop EAQ v1.1
+
+- **Default checkpoint is now `Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw` @ `8aa45ea4`** (41 shards,
+  ~198 GiB; 2.5-bit routed experts in layers 18-25; plain F16 compressor/indexer/Engram linears; renamed
+  `markov_w1`/`markov_w2` Markov head). Engram's n-gram embedding tables are still read unquantized from the
+  1214 base model `deepseek-ai/DeepSeek-V4.1-Flash-1214` @ `1589ebaa` shards 47/48 (~203 GB): the EXL3 pack carries
+  the Engram projections (`q_weight`, `k_weight`, `wkv.weight`) but leaves out `embed.weight`/`embed.scale`.
+- **Earlier 1017 EAQ v1 remains selectable** with `MODEL_ID=Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw`
+  (pins `45ee5d0f` and 1017 Engram `1bae0e10` automatically). **EAQ v1.1 support and the `EAQ_V1_1` variable are
+  removed** (it was never used; its pin and docs are gone).
+- **New patches:** `zig/patches/0082-exl3-v3-plain-f16.patch` and `zig/patches-inputs/0003-exl3-v3-plain-f16.patch`
+  accept plain F16/BF16 `.weight` linears, including sliced Engram `wkv` (`prefix|cols|rows|weight` keys), widen
+  F16→BF16 on upload, and alias the renamed Markov head tensors. Old EXL3-only/EAQ packs are unchanged. Both patches
+  apply after the existing series and compile in the container; rank-cache indexing was checked against the 1214
+  headers and the old 1017 snapshot.
+- **Chat template and recipe updates:** `model/chat_template.jinja` is the official 1214 template; `scripts/config.sh`,
+  `prepare.sh` (1214 Engram shard sha256/sizes), `start.sh`, `.env`/`.env.example` comments, tools defaults, docs and
+  tests are updated. Data stays in revision-keyed separate folders: head `tensorfold-dsv41/8aa45ea4`, worker
+  `rank-cache-8aa45ea4` + `engram-1589ebaa`; the old `45ee5d0f`/`1bae0e10` folders are untouched.
+- Derived image is `tensorfold-dsv41:exl3-tp2-8da86416bb79` (68 engine patches, 3 inputs). Uncommitted working tree;
+  live server still runs the 1017 EAQ v1 image until `prepare.sh`/`start.sh` are run for the 1214 model.
+
 ## 2026-12-14 — adopt `0081-prefill-robustness`, T26/T27 off; 27-branch perf run recorded
 
 - **`0081-prefill-robustness` adopted** (ported from bertholomus/TensorFold `a8ff91e07`, issue #31, and the 4-Spark `0040`). An aborted stretch capture now joins its side/prefetch forks before `cuStreamEndCapture`, so a cancelled long prefill reports the body's own error instead of CUDA 904 and does not leave a stuck fork; a draft graph the cache owns is not freed under a live map entry. Tested on `e6f03f0d54ad`: three 157,103-token cold prefills cancelled mid-capture (no 904/stuck fork), the next request `DEPLOYMENT OK`, full 157K request completed; `exact --streams 4` 31 cases/0 failed, `toolcheck`, `validate` 8/8, `needle 128K` CORRECT. No reply bits change.
