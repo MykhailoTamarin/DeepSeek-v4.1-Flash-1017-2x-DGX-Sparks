@@ -66,8 +66,9 @@
     {%- for tool in tool_list -%}
         {%- set fn = tool.function if tool.function is defined else tool -%}
         {%- set ns = tool.namespace if tool.namespace is defined and tool.namespace is not none else fn.get("namespace") -%}
-        {%- set schema = namespace(d={}) -%}
-        {%- for k, v in fn.items() if k != "namespace" -%}{%- set schema.d = dict(schema.d, **{k: v}) -%}{%- endfor -%}
+        {%- set schema_items = namespace(pairs=[]) -%}
+        {%- for k, v in fn.items() if k != "namespace" -%}{%- set schema_items.pairs = schema_items.pairs + [[k, v]] -%}{%- endfor -%}
+        {%- set schema = namespace(d=dict(schema_items.pairs)) -%}
         {%- set schema.d = dict(schema.d, name=qualified_name(fn.name, ns)) -%}
         {%- if ns is mapping and ns.description -%}
             {%- set schema.d = dict(schema.d, description=ns.description ~ "\n" ~ (fn.description or "")) -%}

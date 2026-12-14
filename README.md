@@ -23,6 +23,30 @@ The earlier 1017 EAQ v1 pack remains available by setting `MODEL_ID=Mia-AiLab/De
 
 ## Performance
 
+### Current: DeepSeek-V4.1-Flash-1214 EXL3 v3 (2026-12-15)
+
+Image `tensorfold-dsv41:exl3-tp2-8da86416bb79`, 1214 EXL3 v3 @ `8aa45ea4`, headless pair, `.env.example` config
+(`CONTEXT=1048576`, `POOL=3276800`, `DISPLAY_KV_MIB=2032`, `PARALLEL=4`, spill 64 GiB, FP8 MoE and dense
+projections on, `ENGRAM_AIO=0`, T25/T26/T27 off). Boot: **35.8 s**, model 105.05 GiB/Spark, `mixed pack: 13 float
+linears`; KV caches **1,827 MiB on the display reserve + 957 MiB in normal memory**, pool **2,781 MiB a rank**
+(replicated), arena **3,273 MiB** used; MemAvailable after load **8.8 GiB head / 9.1 GiB worker**; smoke and
+`toolcheck` passed.
+
+`tools/bench.py` (thinking off, temperature 0, random-word prompts, 3 reps, `cached=0`):
+
+| Prefill, prompt tokens | 8K | 32K | 64K | 128K |
+| --- | --- | --- | --- | --- |
+| tok/s | 2,787.3 | 3,010.4 | 3,054.7 | 2,818.6 |
+| TTFT | 2.76 s | 10.19 s | 20.08 s | 43.50 s |
+
+| Decode / multi-stream (random-word prompt) | 1 | 2 | 4 |
+| --- | --- | --- | --- |
+| aggregate tok/s | 54.4 | 83.5 | 130.3 |
+| per-stream tok/s | 54.4 | 42.6 | 33.9 |
+| TTFT | 0.15 s | — | — |
+
+The tables below are the earlier **1017 EAQ v1** pair baseline, kept for comparison.
+
 Measured on one pair of **headless** Sparks (neither runs a desktop or GUI) with both GPUs capped at 2,200 MHz,
 the configuration in [`.env.example`](.env.example) at the time of these runs: `CONTEXT=1048576`, `POOL=2236416`
 (the shipped file now carries `3276800`), `PARALLEL=4`, `MAX_TOKENS=65536`, spill 64 GiB, FP8 MoE and dense
