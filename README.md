@@ -23,88 +23,27 @@ The earlier 1017 EAQ v1 pack remains available by setting `MODEL_ID=Mia-AiLab/De
 
 ## Performance
 
-### Current: DeepSeek-V4.1-Flash-1214 EXL3 v3 (2026-12-15)
-
-Image `tensorfold-dsv41:exl3-tp2-8da86416bb79`, 1214 EXL3 v3 @ `8aa45ea4`, headless pair, `.env.example` config
-(`CONTEXT=1048576`, `POOL=3276800`, `DISPLAY_KV_MIB=2032`, `PARALLEL=4`, spill 64 GiB, FP8 MoE and dense
-projections on, `ENGRAM_AIO=0`, T25/T26/T27 off). Boot: **35.8 s**, model 105.05 GiB/Spark, `mixed pack: 13 float
-linears`; KV caches **1,827 MiB on the display reserve + 957 MiB in normal memory**, pool **2,781 MiB a rank**
-(replicated), arena **3,273 MiB** used; MemAvailable after load **8.8 GiB head / 9.1 GiB worker**; smoke and
-`toolcheck` passed.
-
-`tools/bench.py` (thinking off, temperature 0, random-word prompts, 3 reps, `cached=0`):
-
-| Prefill, prompt tokens | 8K | 32K | 64K | 128K |
-| --- | --- | --- | --- | --- |
-| tok/s | 2,787.3 | 3,010.4 | 3,054.7 | 2,818.6 |
-| TTFT | 2.76 s | 10.19 s | 20.08 s | 43.50 s |
-
-| Decode / multi-stream (random-word prompt) | 1 | 2 | 4 |
-| --- | --- | --- | --- |
-| aggregate tok/s | 54.4 | 83.5 | 130.3 |
-| per-stream tok/s | 54.4 | 42.6 | 33.9 |
-| TTFT | 0.15 s | — | — |
-
-The tables below are the earlier **1017 EAQ v1** pair baseline, kept for comparison.
-
-Measured on one pair of **headless** Sparks (neither runs a desktop or GUI) with both GPUs capped at 2,200 MHz,
-the configuration in [`.env.example`](.env.example) at the time of these runs: `CONTEXT=1048576`, `POOL=2236416`
-(the shipped file now carries `3276800`), `PARALLEL=4`, `MAX_TOKENS=65536`, spill 64 GiB, FP8 MoE and dense
-projections on, `TF_DS_T25_DRAFT_CAL=0`. Up to 4 streams, drafts on, real prose and code prompts, sparkDash's cells (5 reps each,
+Measured on one pair of **headless** Sparks (neither runs a desktop or GUI) serving **DeepSeek-V4.1-Flash-1214 EXL3 v3**
+(`Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw` @ `8aa45ea4`), with both GPUs capped at 2,200 MHz,
+the configuration in [`.env.example`](.env.example) at the time of these runs: `CONTEXT=1048576`, `POOL=3276800`,
+`DISPLAY_KV_MIB=2032`, `PARALLEL=4`, `MAX_TOKENS=65536`, spill 64 GiB, FP8 MoE and dense projections on,
+`ENGRAM_AIO=0`, T25/T26/T27 off. Up to 4 streams, drafts on, real prose and code prompts, sparkDash's cells (5 reps each,
 measured through the API from another machine):
 
 | Decode, tok/s (aggregate, per stream, TTFT) | 1 stream | 2 streams | 3 streams | 4 streams |
 | --- | --- | --- | --- | --- |
-| Prose, temperature 0, thinking off, top_k 20 | 78.9 (TTFT 127 ms) | 107.7 total, 54.8 each (TTFT 232 ms) | 132.1 total, 45.4 each (TTFT 311 ms) | 152.7 total, 39.9 each (TTFT 391 ms) |
-| Prose, temperature 0.7, thinking on, top_k 20 | 64.1 (TTFT 200 ms) | 96.8 total, 50.2 each (TTFT 329 ms) | 110.0 total, 39.1 each (TTFT 441 ms) | 123.9 total, 33.1 each (TTFT 551 ms) |
-| Code, temperature 0, thinking off, top_k 20 | 113.3 (TTFT 193 ms) | 143.7 total, 73.7 each (TTFT 291 ms) | 163.9 total, 58.0 each (TTFT 396 ms) | 161.2 total, 44.1 each (TTFT 503 ms) |
-| Code, temperature 0.7, thinking on, top_k 20 | 91.1 (TTFT 257 ms) | 115.1 total, 61.6 each (TTFT 385 ms) | 129.2 total, 47.0 each (TTFT 521 ms) | 134.1 total, 37.6 each (TTFT 655 ms) |
+| Prose, temperature 0, thinking off, top_k 20 | 69.6 (TTFT 146 ms) | 86.0 total, 45.5 each (TTFT 253 ms) | 108.9 total, 38.2 each (TTFT 337 ms) | 138.9 total, 38.0 each (TTFT 403 ms) |
+| Prose, temperature 0.7, thinking on, top_k 20 | 66.4 (TTFT 217 ms) | 80.0 total, 43.4 each (TTFT 364 ms) | 96.2 total, 35.4 each (TTFT 477 ms) | 107.6 total, 30.4 each (TTFT 578 ms) |
+| Code, temperature 0, thinking off, top_k 20 | 118.1 (TTFT 292 ms) | 148.2 total, 78.6 each (TTFT 342 ms) | 153.8 total, 57.5 each (TTFT 411 ms) | 140.8 total, 43.3 each (TTFT 510 ms) |
+| Code, temperature 0.7, thinking on, top_k 20 | 63.3 (TTFT 278 ms) | 87.3 total, 47.3 each (TTFT 442 ms) | 104.0 total, 39.9 each (TTFT 539 ms) | 116.0 total, 33.5 each (TTFT 672 ms) |
 
-| Prefill, prompt tokens | 4K | 8K | 16K | 32K | 64K | 128K | 256K |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| tok/s | 2,862.4 | 3,054.1 | 3,076.5 | 3,138.6 | 3,135.3 | 2,837.4 | 2,705.1 |
-| TTFT | 1.62 s | 2.87 s | 5.52 s | 10.63 s | 21.10 s | 46.39 s | 97.10 s |
-| Prompt tokens counted | 4,117 | 8,212 | 16,407 | 32,789 | 65,557 | 131,095 | 262,163 |
+| Prefill, prompt tokens | 1K | 2K | 4K | 8K | 16K | 32K | 64K | 128K | 256K |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| tok/s | 3,263.3 | 3,082.9 | 3,055.0 | 3,102.3 | 3,083.4 | 3,106.6 | 3,046.6 | 2,800.4 | 2,713.7 |
+| TTFT | 508 ms | 859 ms | 1.54 s | 2.83 s | 5.51 s | 10.74 s | 21.71 s | 47.00 s | 96.80 s |
+| Prompt tokens counted | 1,042 | 2,068 | 4,118 | 8,210 | 16,403 | 32,790 | 65,560 | 131,094 | 262,164 |
 
-**Latest numbers (2026-12-10, image `e67936a3ac59`, `POOL=3276800`, `ENGRAM_AIO=0`).** The same pair, the same
-2,200 MHz cap; the decode cells are sparkDash's protocol (5 reps), the prefill cells are `tools/bench.py`
-(3 reps, `cached=0` asserted — the sparkDash prefill re-run that day hit the prefix cache and is not quoted):
-
-| Decode, tok/s (aggregate / per stream, TTFT) | 1 | 2 | 4 |
-| --- | --- | --- | --- |
-| Prose, temp 0, thinking off, top_k 20 | 78.5 (128 ms) | 109.4 / 54.7 (227 ms) | 160.0 / 40.0 (381 ms) |
-| Code, temp 0, thinking off, top_k 20 | 113.2 (193 ms) | 147.8 / 73.9 (286 ms) | 174.0 / 43.5 (485 ms) |
-
-| Prefill (`tools/bench.py`), prompt tokens | 8K | 32K | 64K | 128K |
-| --- | --- | --- | --- | --- |
-| tok/s | 2,918.7 | 3,154.1 | 3,160.6 | 2,915.4 |
-| TTFT | 2.69 s | 9.96 s | 19.86 s | 43.07 s |
-
-That day's one adopted change is `ENGRAM_AIO=0` (the paced reader pool): **+3.3 % cold prefill at 128K**
-(44.57 s → 43.14 s, reproduced in both A/B orders; see the CHANGELOG 12-10 entry). Eleven kernel
-investigations were run and recorded, none adopted: a fully implemented MMA sparse-attention kernel matched the
-AOT on the window/sink/softmax path (`cos 1.000000`) but not on the compressed-KV FP4 layout and was ~5× slower
-on `a_core`; the FP8 MMA ceiling is 209 TFLOPS (E4M3) and the sparse core is not MMA-bound; the indexer's `i_s`
-is 9.4 % of the 128K pass and a 4-row batched kernel measured +0.1 %; a 96-row MoE tile is +2.3 % weight
-traffic; the mHC mixes and Engram have no kernel-shaped lever (0 HMMA / 58 % pair exchange). The per-branch
-results are in the CHANGELOG 12-10 entry.
-
-**Headless pool sizing (updated 2026-12-07):** the shipped [`.env.example`](.env.example) now carries
-`POOL=3276800` (800 × 4,096) and `DISPLAY_KV_MIB=2032` — values that are only meaningful with the **headless**
-display reservation (a Spark that runs a desktop, or display KV off, wants the defaults). The larger pool keeps up to
-three 884K-token turns resident instead of two: three such turns with 64K replies reserve 696 of the 800 chunks, and
-two 884K plus one 478K turn reserve 595 — verified with three real concurrent requests (0 pool refusals, 0 snapshot
-evictions, `MemAvailable` ≥ 8.16 GiB). The tables above were measured at `POOL=2236416`; the pool decides how many long
-turns can be resident, not the per-token cost of a round.
-
-These need **Engram's tables on local disk on both Sparks** (read over NFS, prefill falls to ~690-890 tok/s). The
-previous official run (2,200 MHz, `CONTEXT=524288`, a head that also ran a desktop) is kept with a side-by-side delta
-in [docs/measurements.md](docs/measurements.md#official-sparkdash-runs): prefill is **+31-47 %** and TTFT
-**-24 to -32 %**; decode is within 4 % of it (prose t0 107.7 vs 110.6 at 2 streams, 152.7 vs 154.0 at 4). An earlier
-pass of this same run, with `TF_DS_T25_DRAFT_CAL=0.05`, read 73.3 at 2 streams and 125.4 at 4 on prose t0 — that
-switch collapsed multi-stream drafting, and `0` is why those cells now scale (`LOCAL.md` §3.38). The earlier GPU-clock
-run, the `tools/bench.py` numbers on random-word prompts, the comparison with BertholomusAI's figures and the
-479,012-token needle test are there too.
+The 1K prefill result is low confidence.
 
 ### Engine patches
 
