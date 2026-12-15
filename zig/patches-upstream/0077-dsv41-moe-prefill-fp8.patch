@@ -986,10 +986,10 @@ index 0000000..8a9f706
 +#define POS_INF_F16 __ushort_as_half(0x7C00)
 diff --git a/zig/kernels/cuda/moe_prefill_fp8.cu b/zig/kernels/cuda/moe_prefill_fp8.cu
 new file mode 100644
-index 0000000..327506b
+index 0000000..af28f80
 --- /dev/null
 +++ b/zig/kernels/cuda/moe_prefill_fp8.cu
-@@ -0,0 +1,191 @@
+@@ -0,0 +1,196 @@
 +// FP8 E4M3 routed-MoE prefill for the DeepSeek-V4.1 (dsv41) engine: device code of
 +// moe_prefill_fp8.cuh (the reference moe_prefill_tc.cuh, ExLlamaV3's trellis decode with the mul1
 +// codebook), the work-list/token prep the engine feeds it, and the tables it reads.
@@ -1039,7 +1039,11 @@ index 0000000..327506b
 +    const int t = threadIdx.x;
 +    for (int e = t; e < n_exp; e += blockDim.x) cnt[e] = 0;
 +    __syncthreads();
-+    for (int q = t; q < p; q += blockDim.x) atomicAdd(&cnt[pick[q]], 1);
++    for (int q = t; q < p; q += blockDim.x) {
++        const int e = pick[q];
++        if (e < 0 || e >= n_exp) continue; // sentinel/pruned ids: no routed expert to group
++        atomicAdd(&cnt[e], 1);
++    }
 +    __syncthreads();
 +    if (t == 0) {
 +        off[0] = 0;
@@ -1051,6 +1055,7 @@ index 0000000..327506b
 +    __syncthreads();
 +    for (int q = t; q < p; q += blockDim.x) {
 +        const int e = pick[q];
++        if (e < 0 || e >= n_exp) continue;
 +        const int at = atomicAdd(&cur[e], 1);
 +        tok[at] = q / slots;
 +        w16[at] = __float2half(wts[q]);
@@ -2499,7 +2504,7 @@ index 0000000..5052ec3
 +
 +}  // namespace dsv41_tc
 diff --git a/zig/src/families/deepseek_v41/block_prefill_moe.zig b/zig/src/families/deepseek_v41/block_prefill_moe.zig
-index 7efbff4..e5672e1 100644
+index 7efbff4..02de8c1 100644
 --- a/zig/src/families/deepseek_v41/block_prefill_moe.zig
 +++ b/zig/src/families/deepseek_v41/block_prefill_moe.zig
 @@ -2,6 +2,7 @@
@@ -2510,7 +2515,7 @@ index 7efbff4..e5672e1 100644
  const gm2pf = @import("gm2pf.zig");
  const prefill = @import("block_prefill.zig");
  const E = prefill.E;
-@@ -15,6 +16,39 @@ const rowsOf = prefill.Seg.rowsOf;
+@@ -15,6 +16,40 @@ const rowsOf = prefill.Seg.rowsOf;
  
  // -- MoE: router, x3gm's ragged launches, the shared expert's GEMMs -------------------------------------------
  
@@ -2540,7 +2545,8 @@ index 7efbff4..e5672e1 100644
 +    if (e.o.format != .exl3 or e.cfg.shared_experts != 1) return null;
 +    if (n < 64 or e.o.pf4k or e.o.pf_tbo or e.o.pf_overlap > 1) return null;
 +    if (@rem(D, 128) != 0 or @rem(I, 128) != 0 or I == 0) return null;
-+    if (Et < 1 or Et >= 1024 or e.cfg.topk > 31) return null;
++    // x3gm_plan (the bf16 fallback) takes E < 512; the FP8 prep kernel itself allows up to 1024.
++    if (Et < 1 or Et >= 512 or e.cfg.topk > 31) return null;
 +    const gm = e.w.gm.get(L) orelse return null;
 +    const gu_mask = widthMask(gm[0]) orelse return null;
 +    const dn_mask = widthMask(gm[1]) orelse return null;
@@ -2550,11 +2556,15 @@ index 7efbff4..e5672e1 100644
  pub fn moeBlock(s: *Seg, L: u32) !void {
      const e = s.e;
      if (e.o.image_rows != 0) return s.moeSplit(L);
-@@ -96,6 +130,47 @@ pub fn moeRows(s: *Seg, L: u32, n: i64, x: Arg, comptime bias: []const u8, part:
+@@ -96,6 +131,51 @@ pub fn moeRows(s: *Seg, L: u32, n: i64, x: Arg, comptime bias: []const u8, part:
      const pk = try e.view(.{ .buf = "L.gm.pick" }, .i32, &.{ n, topk }, &.{ rs, 1 }, 0);
      const w6 = try e.view(.{ .buf = "L.gm.wts" }, .f32, &.{ n, topk }, &.{ rs, 1 }, 0);
      try e.glue("gm_picks", &.{ pick, wts, pk, w6 });
 +    if (try fp8Plan(e, L, n, Et, D, I)) |fp| {
++        // Keep forward_prefill_glue's layer/MoE tracking in step with the upstream path: gm_ticket starts
++        // the layer's MoE (gm_plan's K2 tables read st.layer); the second call is gm_ticket_again.
++        const ticket = try e.buf("L.gm.ticket", .{}, .i32, &.{2 * gm_widths});
++        try e.glue(if (again) "gm_ticket_again" else "gm_ticket", &.{ticket});
 +        const out = try e.buf("L.moe.fp8", .{}, .f32, &.{ n, D });
 +        const total = Et + 1;
 +        try e.ext("tf_dsv41_moe_fp8_v1.moe", &.{
@@ -2700,10 +2710,10 @@ index da6ac08..6198339 100644
      if (is(ext, "tf_dsv41_topk_b_v1") and is(func, "topk")) return topkCall(k.others(s), args, kwargs, true);
 diff --git a/zig/src/families/deepseek_v41/kernels_replay_moe_fp8.zig b/zig/src/families/deepseek_v41/kernels_replay_moe_fp8.zig
 new file mode 100644
-index 0000000..c3e170c
+index 0000000..b937860
 --- /dev/null
 +++ b/zig/src/families/deepseek_v41/kernels_replay_moe_fp8.zig
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,92 @@
 +//! Replays `tf_dsv41_moe_fp8_v1.moe` through moe_prefill_fp8.zig (FP8 E4M3 routed-MoE prefill
 +//! with a bf16 x3gm fallback and first-call self-check).
 +
@@ -2723,6 +2733,14 @@ index 0000000..c3e170c
 +    "d",      "i",    "gu_mask", "dn_mask", "limit",
 +};
 +
++fn rowContig(t: replay.Tensor, rows: usize, cols: usize) bool {
++    if (t.shape.len != 2 or t.stride.len != 2) return false;
++    if (t.shape[0] != @as(i64, @intCast(rows)) or t.shape[1] != @as(i64, @intCast(cols))) return false;
++    if (t.stride[1] != 1) return false;
++    // A single row reads only row 0; multi-row tensors must be packed with `cols` elements per row.
++    return rows <= 1 or t.stride[0] == @as(i64, @intCast(cols));
++}
++
 +pub fn run(st: *moe.State, ex: cuda.qlinear.block.experts.Ops, s: cuda.Stream, func: []const u8, args: []const Arg, kwargs: []const Kw) !bool {
 +    if (!is(func, "moe")) return false;
 +    const c: Call = .{ .args = args, .kwargs = kwargs, .names = &names };
@@ -2739,15 +2757,28 @@ index 0000000..c3e170c
 +    const et = try c.usz(17);
 +    const d = try c.usz(18);
 +    const i = try c.usz(19);
-+    if (n == 0 or slots == 0 or slots > 31 or et == 0 or et >= 1024 or d == 0 or i == 0) return error.WrongArgument;
-+    if (try replay.dim(x, 0) != n or try replay.dim(x, 1) != d) return error.WrongArgument;
-+    if (try replay.dim(pick, 0) != n or try replay.dim(pick, 1) != slots) return error.WrongArgument;
-+    if (try replay.dim(wts, 0) != n or try replay.dim(wts, 1) != slots) return error.WrongArgument;
-+    if (try replay.dim(out, 0) != n or try replay.dim(out, 1) != d) return error.WrongArgument;
-+    const gu_mask: u8 = @intCast(try c.u(20));
-+    const dn_mask: u8 = @intCast(try c.u(21));
-+    if (gu_mask == 0 or gu_mask > 0xF or dn_mask == 0 or dn_mask > 0xF) return error.Unsupported;
++    if (n == 0 or slots == 0 or slots > 31 or et == 0 or et >= 512 or d == 0 or i == 0) return error.WrongArgument;
++    if (d > std.math.maxInt(i32) or i > std.math.maxInt(i32) or n > std.math.maxInt(i32) / slots) return error.WrongArgument;
++    if (d % 128 != 0 or i % 128 != 0) return error.WrongArgument;
++    if (!rowContig(x, n, d) or !rowContig(pick, n, slots) or !rowContig(wts, n, slots) or !rowContig(out, n, d)) return error.WrongArgument;
++    const gu_raw = try c.int(20);
++    const dn_raw = try c.int(21);
++    if (gu_raw <= 0 or gu_raw > 0xF or dn_raw <= 0 or dn_raw > 0xF) return error.Unsupported;
++    const gu_mask: u8 = @intCast(gu_raw);
++    const dn_mask: u8 = @intCast(dn_raw);
 +    const limit: f32 = @floatCast(try c.float(22));
++    const tp_g = try c.ptr(4);
++    const tp_u = try c.ptr(5);
++    const tp_d = try c.ptr(6);
++    const suh_g = try c.ptr(7);
++    const svh_g = try c.ptr(8);
++    const suh_u = try c.ptr(9);
++    const svh_u = try c.ptr(10);
++    const suh_d = try c.ptr(11);
++    const svh_d = try c.ptr(12);
++    const k2_g = try c.ptr(13);
++    const k2_d = try c.ptr(14);
++    if (tp_g == 0 or tp_u == 0 or tp_d == 0 or suh_g == 0 or svh_g == 0 or suh_u == 0 or svh_u == 0 or suh_d == 0 or svh_d == 0 or k2_g == 0 or k2_d == 0) return error.WrongArgument;
 +    const p: moe.Params = .{
 +        .n = n,
 +        .slots = slots,
@@ -2760,27 +2791,27 @@ index 0000000..c3e170c
 +        .pick = pick.ptr,
 +        .wts = wts.ptr,
 +        .out = out.ptr,
-+        .tp_g = try c.ptr(4),
-+        .tp_u = try c.ptr(5),
-+        .tp_d = try c.ptr(6),
-+        .suh_g = try c.ptr(7),
-+        .svh_g = try c.ptr(8),
-+        .suh_u = try c.ptr(9),
-+        .svh_u = try c.ptr(10),
-+        .suh_d = try c.ptr(11),
-+        .svh_d = try c.ptr(12),
-+        .k2_g = try c.ptr(13),
-+        .k2_d = try c.ptr(14),
++        .tp_g = tp_g,
++        .tp_u = tp_u,
++        .tp_d = tp_d,
++        .suh_g = suh_g,
++        .svh_g = svh_g,
++        .suh_u = suh_u,
++        .svh_u = svh_u,
++        .suh_d = suh_d,
++        .svh_d = svh_d,
++        .k2_g = k2_g,
++        .k2_d = k2_d,
 +    };
 +    try moe.run(.{ .state = st, .ex = ex, .s = s }, p);
 +    return true;
 +}
 diff --git a/zig/src/families/deepseek_v41/moe_prefill_fp8.zig b/zig/src/families/deepseek_v41/moe_prefill_fp8.zig
 new file mode 100644
-index 0000000..19bef3a
+index 0000000..cc6f7b1
 --- /dev/null
 +++ b/zig/src/families/deepseek_v41/moe_prefill_fp8.zig
-@@ -0,0 +1,616 @@
+@@ -0,0 +1,659 @@
 +//! FP8 E4M3 routed-MoE prefill (TF_DSV41_MOE_PREFILL_FP8=1; unset or 0 disables).
 +//!
 +//! Ported from legacy `0075-moe-prefill-fp8` (TF_DS_MOE_PREFILL_FP8) onto the upstream
@@ -2804,8 +2835,8 @@ index 0000000..19bef3a
 +const cuda = @import("cuda");
 +const exl3 = cuda.qlinear.block.experts;
 +
-+pub const LOG_ENGAGED = "dsv41: moe prefill fp8 self-check ok";
-+pub const LOG_DISARMED = "dsv41: moe prefill fp8 DISABLED ->";
++pub const LOG_ENGAGED = "moe prefill fp8 self-check ok";
++pub const LOG_DISARMED = "moe prefill fp8 DISABLED ->";
 +pub const TOL_COS: f32 = 0.996;
 +pub const TOL_RMS: f32 = 0.08;
 +pub const TASK_TOL_MAX: f32 = 2e-2;
@@ -2943,6 +2974,7 @@ index 0000000..19bef3a
 +    fb_off: FbOff = .{},
 +    verify_left: u32 = default_verify,
 +    verified: bool = false,
++    engaged_logged: bool = false,
 +    armed_state: bool = true,
 +    profile_on: bool = false,
 +    debugged: bool = false,
@@ -3015,6 +3047,10 @@ index 0000000..19bef3a
 +    S.xscale.free();
 +    S.stats.free();
 +    S.cap_rows = 0;
++    S.slots = 0;
++    S.dims = 0;
++    S.inter = 0;
++    S.experts = 0;
 +}
 +
 +fn freeFb(S: *State) void {
@@ -3026,14 +3062,33 @@ index 0000000..19bef3a
 +    S.fb_plan = null;
 +    S.fb_cap_rows = 0;
 +    S.fb_slots = 0;
++    S.fb_dims = 0;
++    S.fb_inter = 0;
++    S.fb_experts = 0;
++    S.fb_off = .{};
++}
++
++fn freeRef(S: *State) void {
++    if (S.ref) |*rf| rf.free();
++    S.ref = null;
++    S.ref_bytes = 0;
++}
++
++/// After a disarm the bf16 fallback keeps fb_*; the self-check reference and FP8 scratch are no longer needed.
++fn releaseDisarmed(S: *State) void {
++    freeRef(S);
++    freeFp8(S);
 +}
 +
 +pub fn deinit(S: *State) void {
 +    freeFp8(S);
 +    freeFb(S);
-+    if (S.ref) |*r| r.free();
-+    S.ref = null;
++    freeRef(S);
 +    S.* = undefined;
++}
++
++fn zeroBuf(d: *const cuda.Driver) cuda.DeviceBuffer {
++    return .{ .d = d, .ptr = 0, .len = 0 };
 +}
 +
 +fn capItems(p: usize, experts: usize, rows: usize) usize {
@@ -3047,6 +3102,23 @@ index 0000000..19bef3a
 +    const p = cap * slots;
 +    const cap1 = capItems(p, experts, kMt1Fp8);
 +    const cap2 = capItems(p, experts, kMt2Fp8);
++    S.tok = zeroBuf(S.d);
++    S.w16 = zeroBuf(S.d);
++    S.i1 = zeroBuf(S.d);
++    S.i2 = zeroBuf(S.d);
++    S.ctrl = zeroBuf(S.d);
++    S.tbl = zeroBuf(S.d);
++    S.a2 = zeroBuf(S.d);
++    S.a2s = zeroBuf(S.d);
++    S.xrot = zeroBuf(S.d);
++    S.xscale = zeroBuf(S.d);
++    S.stats = zeroBuf(S.d);
++    S.cap_rows = cap;
++    S.slots = slots;
++    S.dims = dims;
++    S.inter = inter;
++    S.experts = experts;
++    errdefer freeFp8(S);
 +    S.tok = try cuda.DeviceBuffer.alloc(S.d, 4 * p);
 +    S.w16 = try cuda.DeviceBuffer.alloc(S.d, 2 * p);
 +    S.i1 = try cuda.DeviceBuffer.alloc(S.d, kGroups * cap1 * 16);
@@ -3058,11 +3130,6 @@ index 0000000..19bef3a
 +    S.xrot = try cuda.DeviceBuffer.alloc(S.d, kSlabItemsFp8 * 2 * kMt1Fp8 * dims);
 +    S.xscale = try cuda.DeviceBuffer.alloc(S.d, kSlabItemsFp8 * 2 * kMt1Fp8 * 4);
 +    S.stats = try cuda.DeviceBuffer.alloc(S.d, 16);
-+    S.cap_rows = cap;
-+    S.slots = slots;
-+    S.dims = dims;
-+    S.inter = inter;
-+    S.experts = experts;
 +}
 +
 +fn ensureFallback(S: *State, rows: usize, slots: usize, dims: usize, inter: usize, experts: usize) !void {
@@ -3070,15 +3137,16 @@ index 0000000..19bef3a
 +    freeFb(S);
 +    const cap = @max(rows, 1);
 +    const p = cap * slots;
-+    S.fb_z = try cuda.DeviceBuffer.alloc(S.d, p * dims * 4);
-+    S.fb_xd = try cuda.DeviceBuffer.alloc(S.d, p * inter * 2);
-+    S.fb_off = planOffsets(p, experts);
-+    S.fb_plan = try cuda.DeviceBuffer.alloc(S.d, S.fb_off.total);
 +    S.fb_cap_rows = cap;
 +    S.fb_slots = slots;
 +    S.fb_dims = dims;
 +    S.fb_inter = inter;
 +    S.fb_experts = experts;
++    S.fb_off = planOffsets(p, experts);
++    errdefer freeFb(S);
++    S.fb_z = try cuda.DeviceBuffer.alloc(S.d, p * dims * 4);
++    S.fb_xd = try cuda.DeviceBuffer.alloc(S.d, p * inter * 2);
++    S.fb_plan = try cuda.DeviceBuffer.alloc(S.d, S.fb_off.total);
 +}
 +
 +const Tables = extern struct {
@@ -3162,8 +3230,9 @@ index 0000000..19bef3a
 +
 +fn ensureRef(S: *State, bytes: usize) !void {
 +    if (S.ref != null and S.ref_bytes >= bytes) return;
-+    if (S.ref) |*rf| rf.free();
-+    S.ref = try cuda.DeviceBuffer.alloc(S.d, bytes);
++    const fresh = try cuda.DeviceBuffer.alloc(S.d, bytes);
++    freeRef(S);
++    S.ref = fresh;
 +    S.ref_bytes = bytes;
 +}
 +
@@ -3326,19 +3395,20 @@ index 0000000..19bef3a
 +        std.log.scoped(.dsv41).info("moe fp8 profile rows={d} slots={d} gu_mask={d} dn_mask={d} bf16_ms={d:.3} fp8_ms={d:.3} ratio={d:.3} max_rel={e:.3} rms_rel={e:.3} cos={d:.6} nonfinite={d} task_band={s}", .{ r, S.slots, pl.gu_mask, pl.dn_mask, t_bf16_ms, t_fp8_ms, if (t_fp8_ms > 0) t_bf16_ms / t_fp8_ms else 0, verdict.max_rel, verdict.rms_rel, verdict.cos, verdict.bad, if (verdict.max_rel <= TASK_TOL_MAX and verdict.rms_rel <= TASK_TOL_RMS and verdict.bad == 0) "within" else "outside" });
 +    } else if (!verdict.ok) {
 +        try restoreRef(S, s, out, n_elems);
++        try s.synchronize();
 +        disarm(S, if (verdict.bad != 0) "non-finite output" else "self-check tolerance");
++        releaseDisarmed(S);
 +        std.log.scoped(.dsv41).info("moe fp8 self-check failed: max_rel={e:.3} rms_rel={e:.3} cos={d:.6} nonfinite={d}", .{ verdict.max_rel, verdict.rms_rel, verdict.cos, verdict.bad });
 +        return verdict;
-+    } else if (!S.verified) {
++    } else if (!S.engaged_logged) {
 +        std.log.scoped(.dsv41).info(LOG_ENGAGED ++ ": max_rel={e:.3} rms_rel={e:.3} cos={d:.6} (rows={d}, gu_mask={d}, dn_mask={d}); task band {s}", .{ verdict.max_rel, verdict.rms_rel, verdict.cos, r, pl.gu_mask, pl.dn_mask, if (verdict.max_rel <= TASK_TOL_MAX and verdict.rms_rel <= TASK_TOL_RMS) "within" else "outside" });
++        S.engaged_logged = true;
 +    }
 +    if (!S.profile_on and S.verify_left > 0) {
 +        S.verify_left -= 1;
 +        if (S.verify_left == 0) {
 +            S.verified = true;
-+            if (S.ref) |*rf| rf.free();
-+            S.ref = null;
-+            S.ref_bytes = 0;
++            freeRef(S);
 +            freeFb(S);
 +        }
 +    }
@@ -3383,7 +3453,9 @@ index 0000000..19bef3a
 +        const ok = runPlanned(S, o.s, p);
 +        if (!ok) {
 +            try restoreRef(S, o.s, p.out, n_elems);
++            try o.s.synchronize();
 +            disarm(S, "launch error");
++            releaseDisarmed(S);
 +            return;
 +        }
 +        if (prof) {
@@ -3394,6 +3466,8 @@ index 0000000..19bef3a
 +        return;
 +    }
 +    if (!runPlanned(S, o.s, p)) {
++        try o.s.synchronize();
++        releaseDisarmed(S);
 +        try runBf16(o, p);
 +    }
 +}
