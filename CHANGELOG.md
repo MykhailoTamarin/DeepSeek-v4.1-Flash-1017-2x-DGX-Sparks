@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-15 — fix image input on the 1214 chat template
+
+- **Removed the string-`content` and user text-block `<｜deepseek_image｜>` guards from `model/chat_template.jinja`**
+  (`adopt/2026-12-15-image-template-guard`). The engine's `messages.normalizeImages` flattens an image content array
+  into a string holding `<｜deepseek_image｜>` and hands that string to the template; the official 1214 template
+  raised `Message content contains image special token …` on every image request (OpenCode, Hermes, raw curl). The
+  1017 template had no guard, so images worked there. Client text is still masked by `0028` and escaped by
+  `normalizeImages`; offline render: image placeholder passes, text-only output byte-identical.
+- Template-only: image `8da86416bb79` is unchanged and no spill namespace resets. The template's sha256 is in
+  `prepared_state`, so `prepare.sh` re-links the served folder before the next restart.
+
 ## 2026-12-14 — repoint the recipe to DeepSeek-V4.1-Flash-1214 EXL3 v3; drop EAQ v1.1
 
 - **Default checkpoint is now `Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw` @ `8aa45ea4`** (41 shards,

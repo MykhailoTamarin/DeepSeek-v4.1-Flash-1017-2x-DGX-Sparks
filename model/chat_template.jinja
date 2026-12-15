@@ -90,9 +90,8 @@
         {%- set content = msg.content_blocks -%}
     {%- endif -%}
     {%- set is_blocks = content is iterable and content is not string and content is not mapping -%}
-    {%- if content is string and IMG in content -%}
-        {{- raise_exception("Message content contains image special token " ~ IMG ~ ". Images should be provided as image content blocks.") -}}
-    {%- endif -%}
+    {#- The engine flattens image content blocks to a string holding IMG (messages.normalizeImages), so string content and
+        the text block it is wrapped in may legitimately hold IMG; client text is masked by patch 0028 and escaped by normalizeImages. -#}
     {%- set rc = msg.reasoning_content if msg.get("reasoning_content") is not none else msg.get("thinking") -%}
     {%- if rc is string and IMG in rc -%}
         {{- raise_exception("reasoning_content contains image special token " ~ IMG) -}}
@@ -209,7 +208,6 @@
         {%- set up = namespace(parts=[]) -%}
         {%- for b in m.content_blocks -%}
             {%- if b.type == "text" -%}
-                {%- if IMG in (b.text or "") -%}{{- raise_exception("Text block contains image placeholder " ~ IMG ~ ". Images should be separate content blocks.") -}}{%- endif -%}
                 {%- set up.parts = up.parts + [b.text or ""] -%}
             {%- elif b.type in ["image", "image_url"] -%}
                 {%- set up.parts = up.parts + [IMG] -%}
