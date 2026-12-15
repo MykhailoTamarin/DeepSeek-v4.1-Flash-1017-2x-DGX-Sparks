@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Port legacy `0075-moe-prefill-fp8` to the upstream `block_prefill_moe`/`x3gm` path as `zig/patches-upstream/0077-dsv41-moe-prefill-fp8.patch` (`MOE_PREFILL_FP8=1` default → `TF_DSV41_MOE_PREFILL_FP8=1`; legacy `TF_DS_MOE_PREFILL_FP8` accepted by the engine as an alias). Routed experts run FP8 E4M3 gate/up/down with in-place mul1 trellis decode and per-row scales, grouped per ragged K2 width (K=2..5); the shared expert remains its own upstream stored-projection group (the 1214 pack's shared K2=12 is outside the legacy FP8 kernel's K=2..5 instantiations). First prompt MoE calls self-check against bf16 (`cos >= 0.996`, `rms <= 0.08`) and disarm to bf16 on launch error or tolerance failure; not bit-exact.
+- Wire display KV onto upstream `TF_CUDA_CARVEOUT` in `scripts/config.sh` and `start.sh`: `DISPLAY_KV_MIB` (default `0` off; whole 16 MiB steps up to 2032, legacy live `2032`) forwards `TF_CUDA_CARVEOUT=1` and `TF_CUDA_CARVEOUT_MIB`; `DISPLAY_KV_CARD` empty resolves each rank's nvidia DRM card from `/dev/dri/by-path` (or a set `/dev/dri/cardN` on both), passes each card node to its rank's container via `--device CARD:CARD:rw`, and sets per-rank `TF_DRM_CARD`. Legacy `TF_DS_DISPLAY_KV_MIB`/`TF_DS_DISPLAY_KV_CARD` aliases accepted. `POOL_TOKENS` stays at the main `1572864` default.
+- Add a concise `.env.example` for the upstream recipe with the adopted settings, including `MOE_PREFILL_FP8=1`, `DISPLAY_KV_MIB=2032` (headless reference), and the main `POOL_TOKENS=1572864`/`SESSION_SLOTS=1` defaults.
+- PR #164 (`SESSION_SLOTS=1` → `TF_DSV41_SESSION_SLOTS=1`) is already merged upstream and present in this branch's `origin/main` base (`fd3d112`, `origin/main` `67f7fe4`); no separate patch is needed.
+
 ## 2026-12-15 (v1214)
 
 - Add `DERISKED=0|1` flag (default `0`) in `scripts/config.sh`, `scripts/prepare.sh`, `scripts/local.sh.example`, and `README.md`: setting `DERISKED=1` selects [`Mia-AiLab/DeepSeek-V4.1-Flash-1214-DERISKED-EXL3-v3-2.9bpw`](https://huggingface.co/Mia-AiLab/DeepSeek-V4.1-Flash-1214-DERISKED-EXL3-v3-2.9bpw) (`MODEL_DIR=~/models/hf/DeepSeek-V4.1-Flash-1214-DERISKED-EXL3-v3-2.9bpw`, `SERVED_NAME=DeepSeek-V4.1-Flash-1214-DERISKED`), isolates per-model caches (`prepared`, `assets`, `sessions`, `cache`), guards against accidentally reusing the stock `MODEL_DIR`, and reuses the packed 1214 Engram shards.

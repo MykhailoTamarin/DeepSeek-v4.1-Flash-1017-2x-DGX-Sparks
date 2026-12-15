@@ -138,6 +138,10 @@ DRAFT_ALPHA="${DRAFT_ALPHA:-}"
 DRAFT_BETA="${DRAFT_BETA:-}"
 DRAFT_TOPP="${DRAFT_TOPP:-}"
 PF_DENSE_FP8="${PF_DENSE_FP8:-1}"
+# zig/patches-upstream/0077: FP8 E4M3 routed-MoE prefill (routed experts; shared expert stays on its
+# stored-projection group). 1 enables, 0 keeps bf16; the engine also accepts the legacy
+# TF_DS_MOE_PREFILL_FP8 alias, and self-checks first calls vs bf16 with automatic disarm.
+MOE_PREFILL_FP8="${MOE_PREFILL_FP8:-${TF_DSV41_MOE_PREFILL_FP8:-${TF_DS_MOE_PREFILL_FP8:-1}}}"
 EXACT_MC="${EXACT_MC:-}"
 PREFETCH_AHEAD="${PREFETCH_AHEAD:-1}"
 R1="${R1:-1}"
@@ -241,6 +245,26 @@ LOG_KEEP="${LOG_KEEP:-10}"
 LOG_MAX_SIZE="${LOG_MAX_SIZE-100m}"
 LOG_MAX_FILE="${LOG_MAX_FILE:-3}"
 HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"
+
+# ---------------------------------------------------------------- display KV carveout
+# Upstream TF_CUDA_CARVEOUT path (legacy 0039): place KV pool tensors on the headless GB10 framebuffer
+# reserve first, so their bytes leave host MemAvailable. DISPLAY_KV_MIB is 0 (off, default) or whole
+# 16 MiB steps up to 2032 (the legacy live value). DISPLAY_KV_CARD empty resolves each rank's nvidia
+# DRM card from /dev/dri/by-path at start; a set /dev/dri/cardN is used on both ranks. Both ranks take
+# DISPLAY_KV_MIB; start.sh also passes each rank's card node (--device CARD:CARD:rw) and TF_DRM_CARD.
+# Legacy aliases TF_DS_DISPLAY_KV_MIB / TF_DS_DISPLAY_KV_CARD are accepted when the recipe knobs are unset.
+DISPLAY_KV_MIB="${DISPLAY_KV_MIB:-${TF_DS_DISPLAY_KV_MIB:-0}}"
+DISPLAY_KV_CARD="${DISPLAY_KV_CARD:-${TF_DS_DISPLAY_KV_CARD:-}}"
+display_kv_card() {
+  local p c drv
+  for p in /dev/dri/by-path/*-card; do
+    [[ -e "$p" ]] || continue
+    c=$(readlink -f "$p")
+    drv=$(readlink -f "/sys/class/drm/${c##*/}/device/driver" 2>/dev/null || true)
+    [[ "${drv##*/}" == nvidia ]] && { printf '%s\n' "$c"; return 0; }
+  done
+  printf '/dev/dri/card0\n'
+}
 
 # ---------------------------------------------------------------- memory guards
 MIN_AVAIL_GIB="${MIN_AVAIL_GIB:-110}"
@@ -410,6 +434,8 @@ dsv41_engine_env() {
   [[ -z "$DRAFT_BETA" ]] || _out+=("TF_DSV41_DRAFT_BETA=$DRAFT_BETA")
   [[ -z "$DRAFT_TOPP" ]] || _out+=("TF_DSV41_DRAFT_TOPP=$DRAFT_TOPP")
   [[ -z "$PF_DENSE_FP8" ]] || _out+=("TF_DSV41_PF_DENSE_FP8=$PF_DENSE_FP8")
+  [[ -z "$MOE_PREFILL_FP8" ]] || _out+=("TF_DSV41_MOE_PREFILL_FP8=$MOE_PREFILL_FP8")
+  [[ "$DISPLAY_KV_MIB" == 0 ]] || _out+=("TF_CUDA_CARVEOUT=1" "TF_CUDA_CARVEOUT_MIB=$DISPLAY_KV_MIB")
   [[ -z "$EXACT_MC" ]] || _out+=("TF_DSV41_EXACT_MC=$EXACT_MC")
   [[ -z "${DEPTH:-}" ]] || _out+=("TF_DSV41_DEPTH=$DEPTH")
   [[ -z "${DRAFT_DEPTH:-}" ]] || _out+=("TF_DSV41_DRAFT_DEPTH=$DRAFT_DEPTH")
