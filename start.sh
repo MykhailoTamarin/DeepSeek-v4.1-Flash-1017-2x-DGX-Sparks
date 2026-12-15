@@ -27,7 +27,7 @@ done
 (( PARALLEL <= 16 )) || die "PARALLEL is 1 to 16, not $PARALLEL"
 [[ -z "$REASONING_EFFORT" || "$REASONING_EFFORT" =~ ^(low|medium|high|xhigh|max)$ ]] || die "REASONING_EFFORT must be low, medium, high, xhigh or max"
 [[ "$MOE_PREFILL_FP8" =~ ^[01]$ ]] || die "MOE_PREFILL_FP8 must be 0 or 1, not $MOE_PREFILL_FP8"
-[[ "$DISPLAY_KV_MIB" =~ ^[0-9]+$ ]] && (( DISPLAY_KV_MIB <= 2032 && DISPLAY_KV_MIB % 16 == 0 )) || die "DISPLAY_KV_MIB is 0 (off) or whole steps of 16 up to 2032, not $DISPLAY_KV_MIB"
+[[ "$DISPLAY_KV_MIB" =~ ^(0|[1-9][0-9]*)$ ]] && (( DISPLAY_KV_MIB <= 2032 && DISPLAY_KV_MIB % 16 == 0 )) || die "DISPLAY_KV_MIB is 0 (off) or whole steps of 16 up to 2032, not $DISPLAY_KV_MIB"
 nccl_extra_collect
 check_workers
 need_workers

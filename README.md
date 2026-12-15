@@ -78,6 +78,8 @@ git clone https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks.gi
 cd DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks
 cp scripts/local.sh.example scripts/local.sh
 # Edit scripts/local.sh: set WORKER, FABRIC_PEER, MODEL_DIR, WORKER_MODEL_DIR
+# Optional: copy the headless reference env (MOE_PREFILL_FP8=1, DISPLAY_KV_MIB=2032; set DISPLAY_KV_MIB=0 if the Spark has a display)
+cp .env.example .env
 # Download the EXL3 mul1 checkpoint (198 GiB) to MODEL_DIR on the head; prepare.sh does not fetch it, only syncs it to the worker
 hf download Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw \
   --local-dir ~/models/hf/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw
@@ -122,6 +124,7 @@ Settings load in order: environment → `scripts/local.sh` → `.env` → defaul
 | `EXPERT_TOPP` | `0.85` | MoE top-p expert pruning |
 | `PF_DENSE_FP8` | `1` | Native `sm_121` FP8 Tensor Core (`QMMA.16832`) EXL3 `mul1` dense prefill |
 | `MOE_PREFILL_FP8` | `1` | FP8 E4M3 routed-MoE prefill (`TF_DSV41_MOE_PREFILL_FP8`, patch `0077`): ragged routed widths run per-width FP8 groups; shared expert stays on its stored-projection group; first calls self-check vs bf16 and disarm on failure; `0` = bf16 |
+| `TF_DSV41_MOE_PREFILL_FP8_PROFILE`, `_DEBUG`, `_VERIFY` | *(unset)* | Optional patch `0077` engine diagnostics forwarded by `config.sh` when set: profile both paths on every prompt MoE call, log the first prep work-list, or set the self-check call count |
 | `DISPLAY_KV_MIB`, `DISPLAY_KV_CARD` | `0`, *(empty)* | Optional headless GB10 framebuffer-reserve KV carveout via upstream `TF_CUDA_CARVEOUT=1`/`TF_CUDA_CARVEOUT_MIB`: `0` off or whole 16 MiB steps up to 2032 (legacy live `2032`); empty card resolves each rank's nvidia `/dev/dri/cardN` from `/dev/dri/by-path`, or set a `/dev/dri/cardN` for both ranks |
 | `THINKING`, `REASONING_EFFORT` | `1`, `high` | Default reasoning mode |
 | `FLOOR_GIB`, `FLOOR_HARD_GIB`, `SERVE_DIP_GIB`, `MEMGUARD_GIB` | `3.5` / `2.0` / `2.0` / `2.0` | Memory admission floors, serve-dip reserve (`4.0 GiB` post-boot required), and `memguard` watchdog |
