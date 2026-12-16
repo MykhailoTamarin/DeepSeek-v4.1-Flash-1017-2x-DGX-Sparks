@@ -19,6 +19,11 @@ case "${1:-}" in
   help|-h|--help) usage; exit 0 ;;
 esac
 
+# scripts/local.sh wins over .env; warn when it carries validation-only overrides (they distort receipts).
+if [[ -f scripts/local.sh ]] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?(DRAFTS|MHC_PROJ_DEFER|ATTN_SPLIT_ROWS|ATTN_SPLIT_SWA_ROWS|DRAFT_ATTN_SPLIT_ROWS)=' scripts/local.sh; then
+  warn "scripts/local.sh sets validation override(s) (DRAFTS/MHC_PROJ_DEFER/ATTN_SPLIT_*); local.sh wins over .env and distorts receipts. Keep local.sh machine-only and pass validation overrides per-command (DRAFTS=0 ... ./start.sh restart)."
+fi
+
 DRY=0; [[ "${DRY_RUN:-0}" == 1 ]] && DRY=1
 for v in CONTEXT POOL_TOKENS PARALLEL MAX_TOKENS; do
   [[ "${!v}" =~ ^[1-9][0-9]*$ ]] || die "$v must be a positive integer, not ${!v}"

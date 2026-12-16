@@ -1,4 +1,7 @@
 # Copy to scripts/local.sh (gitignored) and fill in your setup; scripts/config.sh loads it first.
+# Keep only machine-specific overrides here (WORKER, MODEL_DIR, ...). Validation-only overrides such as
+# DRAFTS=0, MHC_PROJ_DEFER=0, or ATTN_SPLIT_ROWS=16 win over .env and distort benchmark receipts; use
+# them temporarily for determinism checks only, never for the receipt config.
 WORKER=user@192.0.2.2          # SSH target of the second Spark (key-based: ssh-copy-id user@192.0.2.2)
 # FABRIC_PEER=192.0.2.12       # Worker's ConnectX-7 IPv4 address (when WORKER is reached over another network)
 
