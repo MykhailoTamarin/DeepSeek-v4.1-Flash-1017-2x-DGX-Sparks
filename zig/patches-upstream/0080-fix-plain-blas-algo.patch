@@ -1,0 +1,89 @@
+diff --git a/zig/src/cuda/cublaslt.zig b/zig/src/cuda/cublaslt.zig
+--- a/zig/src/cuda/cublaslt.zig
++++ b/zig/src/cuda/cublaslt.zig
+@@ -283,6 +283,15 @@
+         return g;
+     }
+ 
++    /// Updates the row count (the N dimension of the column-major B and C layouts) of a plan whose
++    /// algorithm was selected for a probe M, so the same algorithm and rounding serve every M.
++    pub fn setM(g: *Gemm, m: u64) Error!void {
++        if (m == 0) return error.Invalid;
++        const api = g.lt.api;
++        try g.lt.check(api.cublasLtMatrixLayoutSetAttribute(g.b, layout_cols, &m, @sizeOf(u64)), "set m B");
++        try g.lt.check(api.cublasLtMatrixLayoutSetAttribute(g.c, layout_cols, &m, @sizeOf(u64)), "set m C");
++    }
++
+     pub fn deinit(g: *Gemm) void {
+         const api = g.lt.api;
+         _ = api.cublasLtMatrixLayoutDestroy(g.c);
+diff --git a/zig/src/families/deepseek_v41/plain_blas.zig b/zig/src/families/deepseek_v41/plain_blas.zig
+--- a/zig/src/families/deepseek_v41/plain_blas.zig
++++ b/zig/src/families/deepseek_v41/plain_blas.zig
+@@ -6,11 +6,11 @@
+ const lt_mod = cuda.cublaslt;
+ 
+ pub const PlainBlas = struct {
+-    const capacity = 256;
++    const capacity = 1024;
+     const workspace_bytes: usize = 8 * 1024 * 1024;
+ 
+     const Key = struct {
+-        m: u64,
++        m_probe: u64,
+         n: u64,
+         k: u64,
+         x_rs: u64,
+@@ -21,6 +21,7 @@
+     const Entry = struct {
+         key: Key,
+         gemm: lt_mod.Gemm,
++        m_layout: u64,
+     };
+ 
+     lt: lt_mod.Library,
+@@ -82,13 +83,18 @@
+     }
+ 
+     fn runTyped(pb: *PlainBlas, stream: cuda.Stream, x: u64, w: u64, out: u64, m: u64, n: u64, k: u64, x_rs: u64, y_rs: u64, out_dt: lt_mod.DataType) !void {
+-        // A fixed M=16 for every window up to 16 rows (the row-cap buckets) keeps cuBLASLt on one
+-        // kernel and rounding, so greedy tokens do not change with the number of streams or draft
+-        // rows in a round; engine buffers are planned for all row buckets, so 16 rows are backed.
++        // cuBLASLt picks different algorithms (and split-K rounding) with M. Pin one algorithm for
++        // M <= 16 (windows padded to 16) and one for M > 16 (selected at 2048), then update only the
++        // actual layout M per call: every M yields the same per-row bits, prefill and decode alike.
+         const m_run: u64 = if (m < 16) 16 else m;
+-        const key: Key = .{ .m = m_run, .n = n, .k = k, .x_rs = x_rs, .y_rs = y_rs, .out_dt = out_dt };
++        const m_probe: u64 = if (m <= 16) 16 else 2048;
++        const key: Key = .{ .m_probe = m_probe, .n = n, .k = k, .x_rs = x_rs, .y_rs = y_rs, .out_dt = out_dt };
+         for (pb.entries[0..pb.len]) |*e| {
+             if (std.meta.eql(e.key, key)) {
++                if (e.m_layout != m_run) {
++                    try e.gemm.setM(m_run);
++                    e.m_layout = m_run;
++                }
+                 return e.gemm.run(1.0, w, x, 0.0, out, pb.ws.ptr, pb.ws.len, stream.handle);
+             }
+         }
+@@ -96,7 +102,7 @@
+             .ta = .t,
+             .tb = .n,
+             .m = n,
+-            .n = m_run,
++            .n = m_probe,
+             .k = k,
+             .a = .bf16,
+             .b = .bf16,
+@@ -115,7 +121,11 @@
+             pb.next_evict = (pb.next_evict + 1) % capacity;
+             break :blk idx;
+         };
+-        pb.entries[slot] = .{ .key = key, .gemm = gemm };
++        pb.entries[slot] = .{ .key = key, .gemm = gemm, .m_layout = m_probe };
++        if (m_run != m_probe) {
++            try pb.entries[slot].gemm.setM(m_run);
++            pb.entries[slot].m_layout = m_run;
++        }
+         return pb.entries[slot].gemm.run(1.0, w, x, 0.0, out, pb.ws.ptr, pb.ws.len, stream.handle);
+     }
+ };
