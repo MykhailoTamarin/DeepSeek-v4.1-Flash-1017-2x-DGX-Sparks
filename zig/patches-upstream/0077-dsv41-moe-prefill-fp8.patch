@@ -2672,7 +2672,7 @@ index 39b8e5f..cfdc3a3 100644
          const m = k.mods;
          k.ops = try ops.Functions.resolve(m[7], m[8], m[9], m[10], m[11], .{ m[12], m[13], m[14], m[15] }, m[16], m[17], m[18], m[20], m[21], m[22], m[23], m[25], m[29], optin);
          k.sms = @intCast(try ctx.attribute(.multiprocessor_count));
-+        k.moe_fp8 = if (moe_fp8.enabled()) try moe_fp8.State.init(d, k.mods[30], @intCast(k.sms)) else null;
++        k.moe_fp8 = if (moe_fp8.enabled()) try moe_fp8.init(d, k.mods[30], @intCast(k.sms)) else null;
          try k.loadLin2(d, blk: {
              var lm = try dense.lin2ModeWk(env("TF_DSV41_LIN2"), env("TF_DSV41_LIN2_PF"), env("TF_DSV41_LIN2_WK"));
              lm.cluster = try dense.lin2Cluster(env("TF_DSV41_LIN2_CLUSTER"));

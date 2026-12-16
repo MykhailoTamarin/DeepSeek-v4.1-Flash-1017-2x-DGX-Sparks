@@ -42,19 +42,16 @@ diff --git a/zig/src/families/deepseek_v41/plain_blas.zig b/zig/src/families/dee
      };
  
      lt: lt_mod.Library,
-@@ -82,13 +83,18 @@
+@@ -82,9 +83,18 @@
      }
  
      fn runTyped(pb: *PlainBlas, stream: cuda.Stream, x: u64, w: u64, out: u64, m: u64, n: u64, k: u64, x_rs: u64, y_rs: u64, out_dt: lt_mod.DataType) !void {
--        // A fixed M=16 for every window up to 16 rows (the row-cap buckets) keeps cuBLASLt on one
--        // kernel and rounding, so greedy tokens do not change with the number of streams or draft
--        // rows in a round; engine buffers are planned for all row buckets, so 16 rows are backed.
-+        // cuBLASLt picks different algorithms (and split-K rounding) with M. Pin one algorithm for
-+        // M <= 16 (windows padded to 16) and one for M > 16 (selected at 2048), then update only the
-+        // actual layout M per call: every M yields the same per-row bits, prefill and decode alike.
-         const m_run: u64 = if (m < 16) 16 else m;
--        const key: Key = .{ .m = m_run, .n = n, .k = k, .x_rs = x_rs, .y_rs = y_rs, .out_dt = out_dt };
-+        const m_probe: u64 = if (m <= 16) 16 else 2048;
+-        const key: Key = .{ .m = m, .n = n, .k = k, .x_rs = x_rs, .y_rs = y_rs, .out_dt = out_dt };
++        // cuBLASLt picks different algorithms (and split-K rounding) with M. Select one algorithm per
++        // weight shape at a probe M=64, then update only the actual layout M per call: every M yields
++        // the same per-row bits, prefill and decode alike.
++        const m_run: u64 = m;
++        const m_probe: u64 = 64;
 +        const key: Key = .{ .m_probe = m_probe, .n = n, .k = k, .x_rs = x_rs, .y_rs = y_rs, .out_dt = out_dt };
          for (pb.entries[0..pb.len]) |*e| {
              if (std.meta.eql(e.key, key)) {
@@ -65,16 +62,16 @@ diff --git a/zig/src/families/deepseek_v41/plain_blas.zig b/zig/src/families/dee
                  return e.gemm.run(1.0, w, x, 0.0, out, pb.ws.ptr, pb.ws.len, stream.handle);
              }
          }
-@@ -96,7 +102,7 @@
+@@ -92,7 +102,7 @@
              .ta = .t,
              .tb = .n,
              .m = n,
--            .n = m_run,
+-            .n = m,
 +            .n = m_probe,
              .k = k,
              .a = .bf16,
              .b = .bf16,
-@@ -115,7 +121,11 @@
+@@ -111,7 +121,11 @@
              pb.next_evict = (pb.next_evict + 1) % capacity;
              break :blk idx;
          };
@@ -87,3 +84,19 @@ diff --git a/zig/src/families/deepseek_v41/plain_blas.zig b/zig/src/families/dee
          return pb.entries[slot].gemm.run(1.0, w, x, 0.0, out, pb.ws.ptr, pb.ws.len, stream.handle);
      }
  };
+diff --git a/zig/src/families/deepseek_v41/ced.zig b/zig/src/families/deepseek_v41/ced.zig
+--- a/zig/src/families/deepseek_v41/ced.zig
++++ b/zig/src/families/deepseek_v41/ced.zig
+@@ -44,8 +44,11 @@
+ }
+ 
+ /// Where a prompt of `n` tokens resumed at `cached` is snapshotted, or null.
++/// Keep two 16-token grids of headroom before the prompt end so a short changed suffix still
++/// resumes from the common prefix snapshot (long prompts keep >99% of their tokens cached).
+ pub fn savePoint(n: u64, cached: u64) ?u64 {
+-    const s = snapshotPoint(n);
++    const s0 = snapshotPoint(n);
++    const s = if (s0 >= session_min + 2 * grid) s0 - 2 * grid else s0;
+     return if (s > cached and s >= session_min) s else null;
+ }
+ 
