@@ -28,26 +28,26 @@ done
 [[ -z "$REASONING_EFFORT" || "$REASONING_EFFORT" =~ ^(low|medium|high|xhigh|max)$ ]] || die "REASONING_EFFORT must be low, medium, high, xhigh or max"
 [[ "$MOE_PREFILL_FP8" =~ ^[01]$ ]] || die "MOE_PREFILL_FP8 must be 0 or 1, not $MOE_PREFILL_FP8"
 [[ -z "$TF_CUDA_CARVEOUT" || "$TF_CUDA_CARVEOUT" =~ ^[01]$ ]] || die "TF_CUDA_CARVEOUT must be 0 (off) or 1 (on), not $TF_CUDA_CARVEOUT"
-[[ "$DISPLAY_KV_MIB" =~ ^(0|[1-9][0-9]*)$ ]] && (( DISPLAY_KV_MIB <= 2032 && DISPLAY_KV_MIB % 16 == 0 )) || die "TF_CUDA_CARVEOUT_MIB is 0 (off) or whole steps of 16 up to 2032, not $DISPLAY_KV_MIB"
+[[ "$CARVEOUT_MIB" =~ ^(0|[1-9][0-9]*)$ ]] && (( CARVEOUT_MIB <= 2032 && CARVEOUT_MIB % 16 == 0 )) || die "TF_CUDA_CARVEOUT_MIB is 0 (off) or whole steps of 16 up to 2032, not $CARVEOUT_MIB"
 nccl_extra_collect
 check_workers
 need_workers
 
 # Display KV card node per rank (TF_CUDA_CARVEOUT): cardN is not stable, so an empty TF_DRM_CARD
 # auto-detects each Spark's nvidia DRM card from /dev/dri/by-path before anything is stopped.
-DISPLAY_KV_CARD0= DISPLAY_KV_CARD1=
-if (( DISPLAY_KV_MIB > 0 )); then
-  if [[ -n "$DISPLAY_KV_CARD" ]]; then
-    DISPLAY_KV_CARD0=$DISPLAY_KV_CARD; DISPLAY_KV_CARD1=$DISPLAY_KV_CARD
+CARVEOUT_CARD0= CARVEOUT_CARD1=
+if (( CARVEOUT_MIB > 0 )); then
+  if [[ -n "$CARVEOUT_CARD" ]]; then
+    CARVEOUT_CARD0=$CARVEOUT_CARD; CARVEOUT_CARD1=$CARVEOUT_CARD
   else
-    DISPLAY_KV_CARD0=$(display_kv_card)
-    DISPLAY_KV_CARD1=$DISPLAY_KV_CARD0
-    (( DRY )) || DISPLAY_KV_CARD1=$(worker 1 'for p in /dev/dri/by-path/*-card; do [ -e "$p" ] || continue; c=$(readlink -f "$p"); d=$(readlink -f "/sys/class/drm/${c##*/}/device/driver" 2>/dev/null); [ "${d##*/}" = nvidia ] && { echo "$c"; exit 0; }; done; echo /dev/dri/card0') || DISPLAY_KV_CARD1=$DISPLAY_KV_CARD0
+    CARVEOUT_CARD0=$(carveout_card)
+    CARVEOUT_CARD1=$CARVEOUT_CARD0
+    (( DRY )) || CARVEOUT_CARD1=$(worker 1 'for p in /dev/dri/by-path/*-card; do [ -e "$p" ] || continue; c=$(readlink -f "$p"); d=$(readlink -f "/sys/class/drm/${c##*/}/device/driver" 2>/dev/null); [ "${d##*/}" = nvidia ] && { echo "$c"; exit 0; }; done; echo /dev/dri/card0') || CARVEOUT_CARD1=$CARVEOUT_CARD0
   fi
-  [[ "$DISPLAY_KV_CARD0" =~ ^/dev/dri/card[0-9]+$ ]] || die "TF_DRM_CARD resolved to '$DISPLAY_KV_CARD0' here, not a /dev/dri/cardN node: set TF_DRM_CARD explicitly"
-  [[ "$DISPLAY_KV_CARD1" =~ ^/dev/dri/card[0-9]+$ ]] || die "TF_DRM_CARD resolved to '$DISPLAY_KV_CARD1' on $(worker_host 1), not a /dev/dri/cardN node: set TF_DRM_CARD explicitly"
-  (( DRY )) || [[ -e "$DISPLAY_KV_CARD0" ]] || die "the TF_DRM_CARD node $DISPLAY_KV_CARD0 does not exist here: set TF_DRM_CARD explicitly"
-  log "Display KV: TF_CUDA_CARVEOUT=1, ${DISPLAY_KV_MIB} MiB on $DISPLAY_KV_CARD0 here, $DISPLAY_KV_CARD1 on $(worker_host 1)"
+  [[ "$CARVEOUT_CARD0" =~ ^/dev/dri/card[0-9]+$ ]] || die "TF_DRM_CARD resolved to '$CARVEOUT_CARD0' here, not a /dev/dri/cardN node: set TF_DRM_CARD explicitly"
+  [[ "$CARVEOUT_CARD1" =~ ^/dev/dri/card[0-9]+$ ]] || die "TF_DRM_CARD resolved to '$CARVEOUT_CARD1' on $(worker_host 1), not a /dev/dri/cardN node: set TF_DRM_CARD explicitly"
+  (( DRY )) || [[ -e "$CARVEOUT_CARD0" ]] || die "the TF_DRM_CARD node $CARVEOUT_CARD0 does not exist here: set TF_DRM_CARD explicitly"
+  log "Display KV: TF_CUDA_CARVEOUT=1, ${CARVEOUT_MIB} MiB on $CARVEOUT_CARD0 here, $CARVEOUT_CARD1 on $(worker_host 1)"
 fi
 
 # Rank 0 command
@@ -188,11 +188,11 @@ envs() { local x; for x in "$@"; do printf -- '-e %q ' "$x"; done; }
 
 RUN_ARGS="--init --gpus all --ipc=host --network host --ulimit memlock=-1 --ulimit stack=67108864 --cap-add IPC_LOCK --device /dev/infiniband"
 [[ -z "$LOG_MAX_SIZE" ]] || RUN_ARGS+=" --log-driver json-file --log-opt max-size=$LOG_MAX_SIZE --log-opt max-file=$LOG_MAX_FILE"
-DISPLAY_DEV0= DISPLAY_DEV1= DISPLAY_ENV1=
-if (( DISPLAY_KV_MIB > 0 )); then
-  DISPLAY_DEV0="--device $DISPLAY_KV_CARD0:$DISPLAY_KV_CARD0:rw"
-  DISPLAY_DEV1="--device $DISPLAY_KV_CARD1:$DISPLAY_KV_CARD1:rw"
-  DISPLAY_ENV1="-e TF_DRM_CARD=$DISPLAY_KV_CARD1"
+CARVEOUT_DEV0= CARVEOUT_DEV1= CARVEOUT_ENV1=
+if (( CARVEOUT_MIB > 0 )); then
+  CARVEOUT_DEV0="--device $CARVEOUT_CARD0:$CARVEOUT_CARD0:rw"
+  CARVEOUT_DEV1="--device $CARVEOUT_CARD1:$CARVEOUT_CARD1:rw"
+  CARVEOUT_ENV1="-e TF_DRM_CARD=$CARVEOUT_CARD1"
 fi
 
 SECCOMP_LOCAL="$PWD/scripts/seccomp-io-uring.json"
@@ -281,7 +281,7 @@ fi
 
 cmd1="tf-dsv41 follow /model /assets"
 remote="mkdir -p $WORKER_PREPARED_DIR $WORKER_SESSIONS_DIR $WORKER_RUNTIME_CACHE_DIR && \
-  docker run -d --name $CONTAINER_NAME $RUN_ARGS $DISPLAY_DEV1 $SECCOMP_ARG_WORKER \
+  docker run -d --name $CONTAINER_NAME $RUN_ARGS $CARVEOUT_DEV1 $SECCOMP_ARG_WORKER \
     -v $WORKER_MODEL_DIR:/model:ro \
     -v $WORKER_ENGRAM_DIR:/engram:ro \
     -v $WORKER_ASSETS_DIR:/assets:ro \
@@ -289,7 +289,7 @@ remote="mkdir -p $WORKER_PREPARED_DIR $WORKER_SESSIONS_DIR $WORKER_RUNTIME_CACHE
     -v $WORKER_PREPARED_DIR:/prepared \
     -v $WORKER_SESSIONS_DIR:/sessions \
     -v $WORKER_RUNTIME_CACHE_DIR:/cache \
-    $(envs "${ENGINE_ENV[@]}" "TF_TP_RANK=1" "TF_TP_ROCE_HCA=${NODE_HCAS[1]}") $DISPLAY_ENV1 \
+    $(envs "${ENGINE_ENV[@]}" "TF_TP_RANK=1" "TF_TP_ROCE_HCA=${NODE_HCAS[1]}") $CARVEOUT_ENV1 \
     $(rank_nccl_env 1) \
     $IMAGE $cmd1"
 
@@ -300,7 +300,7 @@ else
   worker 1 "$remote" >/dev/null || die "could not start rank 1 on $(worker_host 1)"
 fi
 
-here=(docker run -d --name "$CONTAINER_NAME" $RUN_ARGS $DISPLAY_DEV0 $SECCOMP_ARG_LOCAL
+here=(docker run -d --name "$CONTAINER_NAME" $RUN_ARGS $CARVEOUT_DEV0 $SECCOMP_ARG_LOCAL
       -v "$MODEL_DIR:/model:ro"
       -v "$HEAD_ENGRAM_DIR:/engram:ro"
       -v "$ASSETS_DIR:/assets:ro"
@@ -310,7 +310,7 @@ here=(docker run -d --name "$CONTAINER_NAME" $RUN_ARGS $DISPLAY_DEV0 $SECCOMP_AR
       -v "$RUNTIME_CACHE_DIR:/cache")
 if [[ "$API_KEY" == 1 ]]; then here+=(-v "$API_KEY_FILE:$API_KEY_IN_CONTAINER:ro"); fi
 for x in "${ENGINE_ENV[@]}" "TF_TP_RANK=0" "TF_TP_ROCE_HCA=${NODE_HCAS[0]}"; do here+=(-e "$x"); done
-(( DISPLAY_KV_MIB == 0 )) || here+=(-e "TF_DRM_CARD=$DISPLAY_KV_CARD0")
+(( CARVEOUT_MIB == 0 )) || here+=(-e "TF_DRM_CARD=$CARVEOUT_CARD0")
 rank_nccl_args 0
 here+=("${NCCL_ARGS[@]}" "$IMAGE" "${SERVE[@]}")
 

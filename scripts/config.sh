@@ -254,30 +254,17 @@ HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"
 #   TF_DRM_CARD=/dev/dri/cardN  optional; empty auto-detects each rank's nvidia DRM card from
 #                             /dev/dri/by-path at start, or a set card is used on both ranks.
 # start.sh passes each rank's card node (--device CARD:CARD:rw) and TF_DRM_CARD to the container, and
-# forwards the carveout settings to both ranks. Legacy DISPLAY_KV_MIB/DISPLAY_KV_CARD and
-# TF_DS_DISPLAY_KV_MIB/CARD aliases are accepted when the engine variables are unset.
+# forwards the carveout settings to both ranks.
 TF_CUDA_CARVEOUT="${TF_CUDA_CARVEOUT:-}"
 TF_CUDA_CARVEOUT_MIB="${TF_CUDA_CARVEOUT_MIB:-}"
 TF_DRM_CARD="${TF_DRM_CARD:-}"
-_legacy_kv_mib="${DISPLAY_KV_MIB:-${TF_DS_DISPLAY_KV_MIB:-}}"
-_legacy_kv_card="${DISPLAY_KV_CARD:-${TF_DS_DISPLAY_KV_CARD:-}}"
-if [[ -z "$TF_CUDA_CARVEOUT" && -n "$_legacy_kv_mib" ]]; then
-  if [[ "$_legacy_kv_mib" =~ ^0+$ ]]; then
-    TF_CUDA_CARVEOUT=0
-  else
-    TF_CUDA_CARVEOUT=1
-    [[ -n "$TF_CUDA_CARVEOUT_MIB" ]] || TF_CUDA_CARVEOUT_MIB="$_legacy_kv_mib"
-  fi
-fi
-[[ -n "$TF_DRM_CARD" || -z "$_legacy_kv_card" ]] || TF_DRM_CARD="$_legacy_kv_card"
 case "$TF_CUDA_CARVEOUT" in
-  1) DISPLAY_KV_MIB="${TF_CUDA_CARVEOUT_MIB:-1792}" ;;
-  ""|0) DISPLAY_KV_MIB=0 ;;
-  *) DISPLAY_KV_MIB="$TF_CUDA_CARVEOUT" ;; # let start.sh report the invalid value
+  1) CARVEOUT_MIB="${TF_CUDA_CARVEOUT_MIB:-1792}" ;;
+  ""|0) CARVEOUT_MIB=0 ;;
+  *) CARVEOUT_MIB="$TF_CUDA_CARVEOUT" ;; # let start.sh report the invalid value
 esac
-DISPLAY_KV_CARD="$TF_DRM_CARD"
-unset _legacy_kv_mib _legacy_kv_card
-display_kv_card() {
+CARVEOUT_CARD="$TF_DRM_CARD"
+carveout_card() {
   local p c drv
   for p in /dev/dri/by-path/*-card; do
     [[ -e "$p" ]] || continue
@@ -460,7 +447,7 @@ dsv41_engine_env() {
   [[ -z "${MOE_PREFILL_FP8_PROFILE:-${TF_DSV41_MOE_PREFILL_FP8_PROFILE:-${TF_DS_MOE_PREFILL_FP8_PROFILE:-}}}" ]] || _out+=("TF_DSV41_MOE_PREFILL_FP8_PROFILE=${MOE_PREFILL_FP8_PROFILE:-${TF_DSV41_MOE_PREFILL_FP8_PROFILE:-$TF_DS_MOE_PREFILL_FP8_PROFILE}}")
   [[ -z "${MOE_PREFILL_FP8_DEBUG:-${TF_DSV41_MOE_PREFILL_FP8_DEBUG:-${TF_DS_MOE_PREFILL_FP8_DEBUG:-}}}" ]] || _out+=("TF_DSV41_MOE_PREFILL_FP8_DEBUG=${MOE_PREFILL_FP8_DEBUG:-${TF_DSV41_MOE_PREFILL_FP8_DEBUG:-$TF_DS_MOE_PREFILL_FP8_DEBUG}}")
   [[ -z "${MOE_PREFILL_FP8_VERIFY:-${TF_DSV41_MOE_PREFILL_FP8_VERIFY:-${TF_DS_MOE_PREFILL_FP8_VERIFY:-}}}" ]] || _out+=("TF_DSV41_MOE_PREFILL_FP8_VERIFY=${MOE_PREFILL_FP8_VERIFY:-${TF_DSV41_MOE_PREFILL_FP8_VERIFY:-$TF_DS_MOE_PREFILL_FP8_VERIFY}}")
-  (( DISPLAY_KV_MIB == 0 )) || _out+=("TF_CUDA_CARVEOUT=1" "TF_CUDA_CARVEOUT_MIB=$DISPLAY_KV_MIB")
+  (( CARVEOUT_MIB == 0 )) || _out+=("TF_CUDA_CARVEOUT=1" "TF_CUDA_CARVEOUT_MIB=$CARVEOUT_MIB")
   [[ -z "$EXACT_MC" ]] || _out+=("TF_DSV41_EXACT_MC=$EXACT_MC")
   [[ -z "${DEPTH:-}" ]] || _out+=("TF_DSV41_DEPTH=$DEPTH")
   [[ -z "${DRAFT_DEPTH:-}" ]] || _out+=("TF_DSV41_DRAFT_DEPTH=$DRAFT_DEPTH")
