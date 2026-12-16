@@ -20,8 +20,11 @@ The hardware, link, ssh, Docker, disk and NFS setup the recipe needs. The README
 - Docker with the NVIDIA container runtime and your user in the `docker` group, on both Sparks; `git`, `python3` and the
   `hf` CLI (`pip install -U huggingface_hub`) on the head.
 - **Disk.** Head: ~505 GB (the checkpoint 196 GiB, Engram's tables ~203 GB, rank 0's weight file ~106 GB) plus ~25 GB for
-  the image under Docker's root. Worker: ~310 GB (Engram's tables and rank 1's weight file) plus the image; the worker
-  reads the checkpoint from the head over NFS.
+  the image under Docker's root, plus ~94 GiB for rank 0's packed Engram shards with `ENGRAM_PACKED=1` (the full source
+  shards stay in `HF_CACHE` for packing and verification). Worker: ~310 GB with `ENGRAM_PACKED=0` (Engram's full tables
+  and rank 1's weight file) or ~205 GB with `ENGRAM_PACKED=1` (rank 1's ~94 GiB packed shards and its weight file) plus
+  the image; the worker reads the checkpoint from the head over NFS. After a packed setup is verified, the worker's old
+  full Engram copy (~203 GB) can be deleted to reclaim that space; see [Engram packing](engram-pack.md).
 - **NFS.** The worker mounts the head's Hugging Face cache read-only. If a host or container NFS server already exports
   that cache, use it (see below); do not start a competing server. Otherwise, on the head, once (needs root; the worker needs
   nothing installed):
@@ -69,6 +72,7 @@ The default pins `8aa45ea4` (DeepSeek-V4.1-Flash-1214 EXL3 v3); the earlier 1017
 The checkpoint: `Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw` (41 shards, ~198 GiB, routed experts at 3 bits a
   weight, 2.5 bits in layers 18-25, attention at 5, shared experts at 4-5, head at 6, DSpark blocks at 4; the vision
   tower and the DSpark blocks are in it; several compressor/indexer/Engram linears are plain F16; the revision is pinned
-  in `scripts/config.sh`), plus Engram's two tables, unquantized, from
+  in `scripts/config.sh`), plus Engram's two tables (repacked per rank by `tf-dsv41-engram-pack` with `ENGRAM_PACKED=1`;
+  see [Engram packing](engram-pack.md)), unquantized, from
   `deepseek-ai/DeepSeek-V4.1-Flash-1214` @ `1589ebaa` (shards 47 and 48, ~203 GB; the quantization leaves them out).
   Setting `MODEL_ID=Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw` switches to the earlier 1017 EAQ v1 pack @ `45ee5d0f` (39 shards, ~196 GiB, with `deepseek-ai/DeepSeek-V4.1-Flash-1017` @ `1bae0e10` for Engram)

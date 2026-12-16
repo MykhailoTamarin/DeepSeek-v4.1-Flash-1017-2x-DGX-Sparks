@@ -311,6 +311,9 @@ detect_links() {
         (self.repo / "scripts" / "prepare.sh").write_text("#!/usr/bin/env bash\necho prepared >> \"$SIM/events\"\n")
         (self.sim / "image").write_text("")
         self.env["MIN_AVAIL_GIB"] = "0"   # the memory check reads this machine's /proc/meminfo
+        # these launch cases use no real Engram files: the original safetensors tables need no HEAD_ENGRAM_DIR preflight;
+        # the packed-mode preflight is covered by its own case below
+        self.env["ENGRAM_PACKED"] = "0"
 
     def launched(self):
         log = (self.sim / "docker.log").read_text() if (self.sim / "docker.log").exists() else ""
@@ -342,6 +345,32 @@ detect_links() {
         code, out = self.run_script(["start.sh", "restart"], {"PREPARE": "0", "CONTEXT": "400000", "GRAPHS": "0"})
         self.assertEqual(code, 0, out)
         self.assertNotIn("not a multiple of 4096", out)
+
+    def test_packed_engram_start_checks_both_ranks_shards(self):
+        import struct
+        env = {"PREPARE": "0", "ENGRAM_PACKED": "1"}
+        code, out = self.run_script(["start.sh", "restart"], env)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("engram-l1-r0of2.bin", out)
+        self.assertEqual(self.launched(), [], out)
+
+        def shard(root, name, layer, rank, world, lo, hi, total):
+            d = root / ".cache/dsv41-tensorfold" / f"engram-1589ebaa-r{rank}"
+            d.mkdir(parents=True, exist_ok=True)
+            header = struct.pack("<6Q", 0x31344E4531565344, layer, lo, hi, total, 264)
+            (d / name).write_bytes(header + b"\0" * (4096 - len(header)))
+
+        for root in [self.home, self.sim / "home" / "w1"]:
+            rank = 0 if root == self.home else 1
+            for layer, total in [(1, 41), (14, 71)]:
+                lo, hi = (0, 11) if layer == 1 else (0, 19)
+                if rank:
+                    lo, hi = (11, 41) if layer == 1 else (19, 71)
+                shard(root, f"engram-l{layer}-r{rank}of2.bin", layer, rank, 2, lo, hi, total)
+        code, out = self.run_script(["start.sh", "restart"], env)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(sorted(self.launched()), ["head", "w1"], out)
+        self.assertIn("is now LIVE", out)
 
     def test_restart_stops_when_a_rank_cannot_be_stopped(self):
         for h in ["head", "w1"]:
@@ -489,6 +518,11 @@ class PreparedState(ScriptTest):
 
     def test_existing_fields_still_change_marker(self):
         for var, value in [("ABLIT", "1"), ("WORKER_ENGRAM_DIR", "/other/engram"), ("WORKER_CACHE_DIR", "/other/cache"), ("WORKER2", "w9")]:
+            with self.subTest(var=var):
+                self.assertChanges({var: value})
+
+    def test_engram_pack_settings_change_marker(self):
+        for var, value in [("ENGRAM_PACKED", "0"), ("HEAD_ENGRAM_DIR", "/other/engram-head"), ("ENGRAM_PACK_LAYERS", "1")]:
             with self.subTest(var=var):
                 self.assertChanges({var: value})
 

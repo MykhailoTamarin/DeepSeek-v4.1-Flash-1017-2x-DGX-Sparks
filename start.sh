@@ -25,9 +25,11 @@
 #   serving  CONTEXT, POOL, PARALLEL, ROUND_ROWS, MAX_TOKENS, THINKING, REASONING_EFFORT, THINKING_BUDGET, TEMPERATURE, TOP_P, TOP_K, DRAFTS,
 #            SERVED_NAME, HOST, PORT, RDMA, RDMA_IDLE_S, RDMA_NAP_US, GRAPHS, GRAPH_CAP, SIDE, PREFETCH, ENGRAM_AIO, REPLAY_FLOOR
 #   nodes    WORKER, FABRIC_PEER, MASTER_ADDR, MASTER_PORT, SOCKET_IFNAME, NCCL_RAILS, NCCL_DEBUG
-#   files    ABLIT (0 | 1), ABLIT_REVISION, MODEL_ID, MODEL_REVISION, ENGRAM_ID, ENGRAM_REVISION, HF_CACHE, NFS_PATH, NFS_SERVER, NFS_VOLUME,
-#            WORKER_ENGRAM_DIR, WORKER_CACHE_DIR, STATE_DIR, LOG_DIR, LOG_KEEP, LOG_MAX_SIZE, LOG_MAX_FILE
-#   engine   TF_REPO, TF_REF, INPUTS_REF, KIT_REPO, KIT_REF, ZIG_VERSION, BASE_IMAGE, IMAGE, CONTAINER_NAME
+#   files    ABLIT (0 | 1), ABLIT_REVISION, MODEL_ID, MODEL_REVISION, ENGRAM_ID, ENGRAM_REVISION,
+#            ENGRAM_PACKED (1: per-rank packed Engram shards, default; 0: the full safetensors tables),
+#            ENGRAM_PACK_LAYERS (default 1,14), HEAD_ENGRAM_DIR, WORKER_ENGRAM_DIR, HF_CACHE, NFS_PATH, NFS_SERVER, NFS_VOLUME,
+#            WORKER_CACHE_DIR, STATE_DIR, LOG_DIR, LOG_KEEP, LOG_MAX_SIZE, LOG_MAX_FILE
+#   engine   TF_REPO, TF_REF, INPUTS_REF, ENGRAM_PACK_REPO, ENGRAM_PACK_REF, KIT_REPO, KIT_REF, ZIG_VERSION, BASE_IMAGE, IMAGE, CONTAINER_NAME
 #   setup    PREPARE (auto | 1 | 0), WAIT_TIMEOUT (seconds, default 2400), DRY_RUN=1
 #   memory   MIN_AVAIL_GIB (refuse to start below it; pages parked on the per-CPU free lists count, as the engine counts
 #            them, and a start waits up to MIN_AVAIL_WAIT_S for them to drain), MEMGUARD_GIB (kill a rank's container
@@ -59,6 +61,10 @@ case "${1:-}" in
   help|-h|--help) usage; exit 0 ;;
 esac
 ablit_notice
+[[ "$ENGRAM_PACKED" =~ ^[01]$ ]] || die "ENGRAM_PACKED is 0 or 1, not $ENGRAM_PACKED"
+[[ "$ENGRAM_PACK_LAYERS" =~ ^[0-9]+(,[0-9]+)*$ ]] || die "ENGRAM_PACK_LAYERS is comma-separated layer ids such as 1,14, not '$ENGRAM_PACK_LAYERS'"
+[[ "$ENGRAM_PACKED" != 1 || ( -n "$HEAD_ENGRAM_DIR" && -n "$WORKER_ENGRAM_DIR" ) ]] ||
+  die "ENGRAM_PACKED=1 needs HEAD_ENGRAM_DIR (rank 0's folder) and WORKER_ENGRAM_DIR (rank 1's folder on the worker) set; set them or ENGRAM_PACKED=0"
 DRY=0; [[ "${DRY_RUN:-0}" == 1 ]] && DRY=1
 for v in CONTEXT PARALLEL MAX_TOKENS TOP_K; do [[ "${!v}" =~ ^[1-9][0-9]*$ ]] || die "$v is a positive count, not ${!v}"; done
 (( CONTEXT <= 1048576 )) || die "CONTEXT is at most 1048576 (the model's window), not $CONTEXT"
@@ -196,7 +202,7 @@ if (( need_prepare )); then
     ./scripts/prepare.sh
   fi
 else
-  log "Ready: $IMAGE, $MODEL_ID @ $(snapshot_rev | cut -c1-8), Engram's tables, the weight files and the kit"
+  log "Ready: $IMAGE, $MODEL_ID @ $(snapshot_rev | cut -c1-8), $( [[ "$ENGRAM_PACKED" == 1 ]] && echo "packed Engram shards" || echo "Engram's tables"), the weight files and the kit"
 fi
 docker image inspect "$IMAGE" >/dev/null 2>&1 || (( DRY )) || die "image $IMAGE missing: scripts/prepare.sh did not build it"
 MODEL_ARG=$(model_in_container)
@@ -205,7 +211,19 @@ MODEL_ARG=$(model_in_container)
 step 2 "Checks: link, previous server, port, memory"
 # HEAD_ENGRAM_DIR: every Engram shard there, whole, before anything is stopped or started (a missing or short shard would
 # only show up as a failed or slow rank 0 after rank 1 is up)
-if [[ -n "$HEAD_ENGRAM_DIR" ]] && (( ! DRY )); then
+if [[ "$ENGRAM_PACKED" == 1 ]] && (( ! DRY )); then
+  IFS=',' read -ra pack_layers <<<"$ENGRAM_PACK_LAYERS"
+  [[ -n "$HEAD_ENGRAM_DIR" ]] || die "ENGRAM_PACKED=1 needs HEAD_ENGRAM_DIR (rank 0's packed Engram folder); set it or ENGRAM_PACKED=0 for the full tables"
+  for l in "${pack_layers[@]}"; do
+    [[ -s "$HEAD_ENGRAM_DIR/engram-l${l}-r0of2.bin" ]] ||
+      die "HEAD_ENGRAM_DIR $HEAD_ENGRAM_DIR has no engram-l${l}-r0of2.bin (run scripts/prepare.sh, or set ENGRAM_PACKED=0 for the full tables)"
+  done
+  engram_packed_listing "$HEAD_ENGRAM_DIR" >/dev/null ||
+    die "HEAD_ENGRAM_DIR $HEAD_ENGRAM_DIR's packed Engram shards are malformed (run scripts/prepare.sh)"
+  if ! worker 1 "$(declare -f engram_packed_listing); d=$WORKER_ENGRAM_DIR; ok=1; for l in ${pack_layers[*]}; do [[ -s \$d/engram-l\$l-r1of2.bin ]] || ok=0; done; [[ \$ok == 1 ]] && engram_packed_listing \"\$d\" >/dev/null"; then
+    die "$(worker_host 1): WORKER_ENGRAM_DIR ($WORKER_ENGRAM_DIR) has no complete rank 1 packed Engram shards (run scripts/prepare.sh, or set ENGRAM_PACKED=0 for the full tables)"
+  fi
+elif [[ -n "$HEAD_ENGRAM_DIR" ]] && (( ! DRY )); then
   for f in $ENGRAM_SHARDS; do
     [[ -f "$HEAD_ENGRAM_DIR/$f" ]] || die "HEAD_ENGRAM_DIR $HEAD_ENGRAM_DIR has no $f (needs: $ENGRAM_SHARDS)"
     if [[ ( "$ENGRAM_ID" == deepseek-ai/DeepSeek-V4.1-Flash-1017 || "$ENGRAM_ID" == deepseek-ai/DeepSeek-V4.1-Flash-1214 ) && -n "${ENGRAM_SHARD_SIZE[$f]:-}" ]]; then
@@ -289,6 +307,7 @@ foreground() {
   die "TF_DS_CONNECT_S is a count of seconds from 1 to 86400, not $TF_DS_CONNECT_S"
 [[ "$PROMPT_ALIAS" =~ ^[01]$ ]] || die "PROMPT_ALIAS (TF_DS_PROMPT_ALIAS) is 0 or 1, not $PROMPT_ALIAS"
 ENGINE_ENV=("TF_DS_REPLAY_FLOOR=$REPLAY_FLOOR" "TF_DS_STREAMS=$PARALLEL" "TF_RDMA_IDLE_S=$RDMA_IDLE_S" "TF_RDMA_NAP_US=$RDMA_NAP_US" "HF_HUB_OFFLINE=$HF_HUB_OFFLINE")
+[[ "$ENGRAM_PACKED" == 1 ]] && ENGINE_ENV+=("TF_DS_ENGRAM_PACKED=1")
 [[ -z "$POOL" ]] || ENGINE_ENV+=("TF_DS_POOL=$POOL" "TF_DS_WINDOW=$CONTEXT")   # zig/patches/0008: both ranks, alike
 [[ -z "$ROUND_ROWS" ]] || ENGINE_ENV+=("TF_DS_ROUND_ROWS=$ROUND_ROWS")
 (( PREFILL_INTERLEAVE_MS == 0 )) || ENGINE_ENV+=("TF_DS_PREFILL_INTERLEAVE_MS=$PREFILL_INTERLEAVE_MS")
@@ -296,7 +315,7 @@ ENGINE_ENV=("TF_DS_REPLAY_FLOOR=$REPLAY_FLOOR" "TF_DS_STREAMS=$PARALLEL" "TF_RDM
 ENGINE_ENV+=("TF_DS_PROMPT_ALIAS=$PROMPT_ALIAS")   # zig/patches/0073: the pass's scratch in shared regions
 ENGINE_ENV+=(${PORT_ENV[@]+"${PORT_ENV[@]}"})   # the ported features' variables, the same on both ranks (scripts/port.sh)
 ENGINE_ENV+=(${PORT_IDENT_ENV[@]+"${PORT_IDENT_ENV[@]}"})   # the spill tier's identity, the same on both ranks
-while IFS='=' read -r name _; do ENGINE_ENV+=("$name=${!name}"); done < <(env | grep -E '^(TENSORFOLD|TF_DS|TF_SPILL|TF_FILL)_[A-Z0-9_]+=' | grep -vE '^TF_DS_(REPLAY_FLOOR|STREAMS|POOL|WINDOW|ROUND_ROWS|GRAPHS|GRAPH_CAP|HC_SIDE|L2_PREFETCH|ENGRAM_AIO|RANK_CACHE|KIT|ENGRAM|TOKEN_MAP|DISPLAY_KV_MIB|DISPLAY_KV_CARD|PROMPT_ALIAS)=' | grep -vE "^(${PORT_MAPPED_RE:-^$})=" || true)
+while IFS='=' read -r name _; do ENGINE_ENV+=("$name=${!name}"); done < <(env | grep -E '^(TENSORFOLD|TF_DS|TF_SPILL|TF_FILL)_[A-Z0-9_]+=' | grep -vE '^TF_DS_(REPLAY_FLOOR|STREAMS|POOL|WINDOW|ROUND_ROWS|GRAPHS|GRAPH_CAP|HC_SIDE|L2_PREFETCH|ENGRAM_AIO|ENGRAM_PACKED|RANK_CACHE|KIT|ENGRAM|TOKEN_MAP|DISPLAY_KV_MIB|DISPLAY_KV_CARD|PROMPT_ALIAS)=' | grep -vE "^(${PORT_MAPPED_RE:-^$})=" || true)
 envs() { local x; for x in "$@"; do printf -- '-e %q ' "$x"; done; }
 RUN_ARGS="--label tf.recipe.ablit=$(ablit_identity) --label tf.recipe.port=$(port_identity) --gpus all --ipc=host --network host --ulimit memlock=-1 --ulimit stack=67108864 --cap-add IPC_LOCK --device /dev/infiniband"
 # each rank's container log rotates (LOG_MAX_SIZE, LOG_MAX_FILE; issue #49): the engine logs every response

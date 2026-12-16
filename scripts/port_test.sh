@@ -368,6 +368,40 @@ case_ "engram check: the worker's folder not there yet -> silent" 0 "SPILL_GIB=6
 case_ "engram check: the worker cannot be reached -> a warning, not a refusal" 0 "SPILL_GIB=64 HEAD_ENGRAM_DIR=$et/real WORKER_ENGRAM_DIR=/y" "$expect; $et_stubs
   worker() { return 255; }
   expect \"[\$(port_engram_check 2>&1)]\" \"[WARN: could not compare /y on w with rank 0's Engram folder ($et/real)]\""
+mkdir -p "$et/p0" "$et/p1"
+python3 - "$et" <<'PY'
+import struct, sys
+root = sys.argv[1]
+magic = 0x31344E4531565344
+for rank, name, layer, lo, hi, total in [
+    (0, "p0", 1, 0, 11, 41), (0, "p0", 14, 0, 19, 71),
+    (1, "p1", 1, 11, 41, 41), (1, "p1", 14, 19, 71, 71),
+]:
+    hdr = struct.pack("<6Q", magic, layer, lo, hi, total, 264)
+    open(f"{root}/{name}/engram-l{layer}-r{rank}of2.bin", "wb").write(hdr + b"\0" * (4096 - len(hdr)))
+PY
+mkdir -p "$et/pbad" "$et/pbad2"
+cp "$et/p1/engram-l14-r1of2.bin" "$et/pbad/"
+python3 - "$et/pbad/engram-l1-r1of2.bin" <<'PY'
+import struct, sys
+hdr = struct.pack("<6Q", 0x31344E4531565344, 1, 11, 41, 42, 264)
+open(sys.argv[1], "wb").write(hdr + b"\0" * (4096 - len(hdr)))
+PY
+printf 'not a shard' > "$et/pbad2/engram-l1-r0of2.bin"
+case_ "engram packed listing: the two ranks' shards normalize to the same layout" 0 "" "$expect
+  expect \"\$(engram_packed_listing '$et/p0' | tr '\n' ' ')\" 'l14:71:264; l1:41:264; '
+  expect \"\$(engram_packed_listing '$et/p1' | tr '\n' ' ')\" 'l14:71:264; l1:41:264; '"
+case_ "engram packed check: spill on, both layouts match -> ok" 0 "SPILL_GIB=64 ENGRAM_PACKED=1 HEAD_ENGRAM_DIR=$et/p0 WORKER_ENGRAM_DIR=/y" "$expect; $et_stubs
+  worker() { engram_packed_listing '$et/p1'; }
+  expect \"[\$(port_engram_check 2>&1)]\" '[]'"
+case_ "engram packed check: spill on, a different total row count is refused before anything stops" 0 "SPILL_GIB=64 ENGRAM_PACKED=1 HEAD_ENGRAM_DIR=$et/p0 WORKER_ENGRAM_DIR=/y" "$expect; $et_stubs
+  worker() { engram_packed_listing '$et/pbad'; }
+  out=\$(port_engram_check 2>&1); rc=\$?
+  expect \"\$rc\" 1
+  grep -q 'packed Engram layouts differ' <<<\"\$out\" || { echo \"\$out\"; exit 1; }
+  grep -q 'Nothing was stopped' <<<\"\$out\" || { echo \"\$out\"; exit 1; }"
+case_ "engram packed check: a malformed shard header is not listed" 0 "" "$expect
+  engram_packed_listing '$et/pbad2' >/dev/null && exit 1 || true"
 rm -rf "$et"
 
 # ---- spill_dir_probe itself (GNU coreutils and util-linux: Linux only)
@@ -524,7 +558,7 @@ check_ "POOL: the derived sharding pool goes through start.sh's 0008 mapping, on
   fol=$(grep "^FOLLOW=\"" "$here/../start.sh")
   die() { echo "DIE: $*"; exit 1; }; warn() { :; }; log() { :; }
   TP=2 CONTEXT=1048576 PARALLEL=4 ROUND_ROWS=16 HF_CACHE=/x/hf NFS_PATH=/x/hf POOL= KV_SHARD=1 SPILL_GIB=0
-  REPLAY_FLOOR=0 HF_HUB_OFFLINE=1 PREFILL_INTERLEAVE_MS=0 RDMA_IDLE_S=2 RDMA_NAP_US=500 DRAFTS=1 GRAPHS=1 GRAPH_CAP=128 SIDE=0 PREFETCH=0 ENGRAM_AIO=0
+  REPLAY_FLOOR=0 HF_HUB_OFFLINE=1 PREFILL_INTERLEAVE_MS=0 RDMA_IDLE_S=2 RDMA_NAP_US=500 DRAFTS=1 GRAPHS=1 GRAPH_CAP=128 SIDE=0 PREFETCH=0 ENGRAM_AIO=0 ENGRAM_PACKED=0
   source "$here/port.sh"; port_validate >/dev/null; port_map
   eval "$eng"; eval "$fol"
   all=$(printf "%s\n" "${ENGINE_ENV[@]}")
@@ -617,7 +651,7 @@ EOF
   grun() {
     local tree=$1 out=$2; shift 2
     env -i PATH="$G_T/bin:$PATH" HOME="$G_T/home" WORKER=u@10.9.0.2 DRY_RUN=1 PREPARE=0 IMAGE=tensorfold-dsv41:golden \
-      HF_CACHE="$G_T/home/hf" STATE_DIR="$G_T/state" LOG_DIR="$G_T/logs" CONTEXT=1048576 PARALLEL=8 ROUND_ROWS=16 "$@" \
+      ENGRAM_PACKED=0 HF_CACHE="$G_T/home/hf" STATE_DIR="$G_T/state" LOG_DIR="$G_T/logs" CONTEXT=1048576 PARALLEL=8 ROUND_ROWS=16 "$@" \
       "$b4" "$G_T/$tree/start.sh" > "$G_T/$out.log" 2>&1 || { echo "start.sh ($tree) failed:"; tail -5 "$G_T/$out.log"; return 1; }
     awk 'p { print; p = 0 } /^\[dry-run\] rank [01] / { p = 1 }' "$G_T/$out.log" > "$G_T/$out"
     [[ "$(wc -l < "$G_T/$out" | tr -d ' ')" == 2 ]] || { echo "start.sh ($tree) printed no two docker commands:"; tail -5 "$G_T/$out.log"; return 1; }

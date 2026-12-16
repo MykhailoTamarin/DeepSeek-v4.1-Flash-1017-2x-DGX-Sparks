@@ -68,6 +68,14 @@ case "$ENGRAM_ID" in
   deepseek-ai/DeepSeek-V4.1-Flash-1017) _erev=1bae0e1088993b9b82de08f59de5be5a34e42170 ;;
 esac
 ENGRAM_REVISION="${ENGRAM_REVISION-$_erev}"
+# 1 (default): prepare.sh packs the two Engram tables into per-rank row shards with tf-dsv41-engram-pack
+# (`engram-l<L>-r<R>of<W>.bin`: 4 KiB header, 264-byte rows of 256 E4M3 values + 8 E8M0 scales, only this rank's hash
+# columns' rows), and both ranks read those with TF_DS_ENGRAM_PACKED=1. Each Spark stores ~94 GiB instead of the full
+# ~203 GB tables, and a row is one read instead of a weight read plus a scale read. 0: the original safetensors tables
+# (HEAD_ENGRAM_DIR empty: rank 0 reads the HF snapshot; the worker's full copy is in WORKER_ENGRAM_DIR).
+ENGRAM_PACKED="${ENGRAM_PACKED:-1}"
+# The Engram layers packed (the base release's two tables). prepare.sh passes it to the packer and checks the files.
+ENGRAM_PACK_LAYERS="${ENGRAM_PACK_LAYERS:-1,14}"
 # Only these files of the base model are downloaded (the card's sha256 and sizes: scripts/prepare.sh checks them)
 ENGRAM_SHARDS="${ENGRAM_SHARDS:-model-00047-of-00048.safetensors model-00048-of-00048.safetensors}"
 # The 1214/1017 releases' two shards' sizes (the model cards', as scripts/prepare.sh checks them): HEAD_ENGRAM_DIR is checked against them
@@ -80,6 +88,11 @@ TF_REF="${TF_REF:-fbbc97132cd004237d9887b8d3185896efaedc5c}"   # the branch tip 
 # what the two-node branch lacks: tf-dsv41-rank-cache (a rank's weight file from the checkpoint alone, no GPU, no
 # Python) and the standalone token-map and RoPE-table scripts. Only those are taken; it does not serve here.
 INPUTS_REF="${INPUTS_REF:-59402086381a42c74d53053443224eec2790b4c5}"
+# The Engram packer, from upstream TensorFold (ashhart/TensorFold) at the pin develop uses. Only the host-only
+# tf-dsv41-engram-pack tool is built from this checkout; it writes the per-rank row shards the serving engine reads
+# with TF_DS_ENGRAM_PACKED=1. Changing it rebuilds the image.
+ENGRAM_PACK_REPO="${ENGRAM_PACK_REPO:-https://github.com/ashhart/TensorFold.git}"
+ENGRAM_PACK_REF="${ENGRAM_PACK_REF:-83b5b7f186570f74066f31454b43f499d54a8628}"
 # The family's kernel kit (its Triton kernels as captured binaries, the EXL3 kernels, Engram's constants, the vision
 # tower's attention kernel): the kit/ of BertholomusAI's two-node recipe, checked against its MANIFEST; the RoPE tables
 # and the image routing bias are made from the checkpoint.
@@ -97,7 +110,7 @@ image_hash() {
     cat zig/patches/*.patch 2>/dev/null
     cat zig/patches-inputs/*.patch 2>/dev/null
     cat zig/Dockerfile
-    echo "$TF_REPO $TF_REF $INPUTS_REF zig-$ZIG_VERSION $ZIG_SHA256 $BASE_IMAGE"
+    echo "$TF_REPO $TF_REF $INPUTS_REF $ENGRAM_PACK_REPO $ENGRAM_PACK_REF zig-$ZIG_VERSION $ZIG_SHA256 $BASE_IMAGE"
   ) | sha256sum | cut -c1-12
 }
 TAG_BASE="exl3-tp2"             # the image tag's prefix: <TAG_BASE>-<image hash>
@@ -223,8 +236,14 @@ NFS_SERVER="${NFS_SERVER:-}"
 NFS_VOLUME="${NFS_VOLUME:-dsv41-1017-exl3-hf}"
 # On the worker's own disk (paths on the worker): Engram's tables (a decode round reads ~70 random 4 KiB rows from
 # them; over NFS that took most of a round), and its weight file (~106 GB; written there by prepare.sh from the
-# checkpoint over NFS, so it never crosses the network twice).
-WORKER_ENGRAM_DIR="${WORKER_ENGRAM_DIR:-\$HOME/.cache/dsv41-tensorfold/engram-${ENGRAM_REVISION:0:8}}"
+# checkpoint over NFS, so it never crosses the network twice). With ENGRAM_PACKED=1 it holds rank 1's packed shards
+# (~94 GiB); with ENGRAM_PACKED=0 the full safetensors tables (~203 GB).
+_engram_tag="${ENGRAM_REVISION:0:8}"
+if [[ "$ENGRAM_PACKED" == 1 ]]; then
+  WORKER_ENGRAM_DIR="${WORKER_ENGRAM_DIR:-\$HOME/.cache/dsv41-tensorfold/engram-${_engram_tag}-r1}"
+else
+  WORKER_ENGRAM_DIR="${WORKER_ENGRAM_DIR:-\$HOME/.cache/dsv41-tensorfold/engram-${_engram_tag}}"
+fi
 WORKER_CACHE_DIR="${WORKER_CACHE_DIR:-\$HOME/.cache/dsv41-tensorfold/rank-cache-${MODEL_REVISION:0:8}}"
 # Keep stock and abliterated weights separate even when the user sets WORKER_CACHE_DIR.
 if [[ "$ABLIT" == 1 && "$WORKER_CACHE_DIR" != *"-ablit-${ABLIT_REVISION:0:8}" ]]; then
@@ -249,8 +268,14 @@ HEAD_NFS_SERVER="${HEAD_NFS_SERVER:-}"
 # against 90 us from the worker's local copy, and a decode round or a prefill chunk makes many of them. Empty: HF_CACHE.
 # With the spill tier on, the engine's rank fingerprint compares this folder's files with the worker's (name and size,
 # read through symlinks), so the HF snapshot rank 0 reads when this is empty lists the same files as WORKER_ENGRAM_DIR;
-# start.sh's port_engram_check refuses folders that differ before anything is stopped (issue #61).
-HEAD_ENGRAM_DIR="${HEAD_ENGRAM_DIR:-}"
+# start.sh's port_engram_check refuses folders that differ before anything is stopped (issue #61). With ENGRAM_PACKED=1
+# it holds rank 0's packed shards (~94 GiB); the fingerprint compares the packed headers' normalized layout instead
+# (packedListing in rank_identity.zig), since the two ranks' shard names and spans differ.
+if [[ "$ENGRAM_PACKED" == 1 ]]; then
+  HEAD_ENGRAM_DIR="${HEAD_ENGRAM_DIR:-$HOME/.cache/dsv41-tensorfold/engram-${_engram_tag}-r0}"
+else
+  HEAD_ENGRAM_DIR="${HEAD_ENGRAM_DIR:-}"
+fi
 HEAD_NFS_VOLUME="${HEAD_NFS_VOLUME:-dsv41-hf-head}"
 
 # ---------------------------------------------------------------- memory
@@ -324,7 +349,7 @@ prepared_state() {
   tpl=$(sha256sum "$_cfg_root/model/chat_template.jinja" | cut -c1-64) && [[ -n "$tpl" ]] ||
     die "cannot hash model/chat_template.jinja (sha256sum)"
   f=("model=$MODEL_ID@$(snapshot_rev)" "engram=$ENGRAM_ID@$(engram_rev)" "image=$(image_ident "$IMAGE")" "kit=$KIT_REF"
-     "w=$(worker_host 1)" "wengram=$WORKER_ENGRAM_DIR" "wcache=$WORKER_CACHE_DIR" "ablit=$ABLIT"
+     "w=$(worker_host 1)" "wengram=$WORKER_ENGRAM_DIR" "hengram=$HEAD_ENGRAM_DIR" "engram_packed=$ENGRAM_PACKED" "engram_pack_layers=$ENGRAM_PACK_LAYERS" "wcache=$WORKER_CACHE_DIR" "ablit=$ABLIT"
      "overlay=$( [[ "$ABLIT" == 1 ]] && echo "$ABLIT_ID@$ABLIT_REVISION+stock-dtypes" || echo none)"
      "hf=$HF_CACHE" "nfs_path=$NFS_PATH" "nfs_volume=$NFS_VOLUME" "template=$tpl")
   for i in 2 3; do [[ -z "$(worker_host "$i")" ]] || f+=("w$i=$(worker_host "$i")"); done

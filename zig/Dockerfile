@@ -73,6 +73,21 @@ RUN cd /tf-inputs && /opt/zig/zig build -Dnvcc=/usr/local/cuda/bin/nvcc -Dsm=${S
     cp LICENSE /opt/tensorfold/share/doc/tensorfold/LICENSE-inputs-branch && \
     rm -rf /tf-inputs /opt/inputs /root/.cache/zig
 
+# the Engram packer from upstream TensorFold (ashhart/TensorFold at ENGRAM_PACK_REF): a host-only tool that repacks the
+# base release's Engram tables into per-rank row shards (engram-l<L>-r<R>of<W>.bin, read with TF_DS_ENGRAM_PACKED=1)
+ARG ENGRAM_PACK_REPO
+ARG ENGRAM_PACK_REF
+RUN git init -q /tf-engram-pack && cd /tf-engram-pack && git remote add origin "${ENGRAM_PACK_REPO}" && \
+    git fetch -q --depth 1 origin "${ENGRAM_PACK_REF}" && git checkout -q --detach FETCH_HEAD && \
+    test "$(git rev-parse HEAD)" = "${ENGRAM_PACK_REF}"
+RUN cd /tf-engram-pack && /opt/zig/zig build dsv41-engram-pack -Doptimize=ReleaseFast \
+      --prefix /opt/engram-pack -j"$(nproc)" && \
+    test -x /opt/engram-pack/bin/tf-dsv41-engram-pack && \
+    cp /opt/engram-pack/bin/tf-dsv41-engram-pack /opt/tensorfold/bin/ && \
+    for f in LICENSE NOTICE THIRD_PARTY_NOTICES.md LICENSES; do \
+      if [ -e "$f" ]; then cp -a "$f" "/opt/tensorfold/share/doc/tensorfold/engram-pack-$f" || exit 1; fi; done && \
+    rm -rf /tf-engram-pack /opt/engram-pack /root/.cache/zig
+
 ARG PATCHES_HASH
 LABEL tf.patches=${PATCHES_HASH} tf.engine=zig tf.ref=${TF_REF} tf.inputs=${INPUTS_REF}
 ENV PATH=/opt/tensorfold/native/bin:/opt/tensorfold/bin:${PATH}

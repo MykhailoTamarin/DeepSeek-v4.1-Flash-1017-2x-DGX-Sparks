@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-12-16 — packed Engram shards (`develop-1214-engramm`, `ENGRAM_PACKED=1` default)
+
+- **Ported the `develop` Engram repack to this recipe**: `zig/Dockerfile` builds the host-only upstream
+  `tf-dsv41-engram-pack` (ashhart/TensorFold @ `83b5b7f`, `ENGRAM_PACK_REF`), and `scripts/prepare.sh` packs the two
+  base-model Engram tables per rank into `engram-l1-r{0,1}of2.bin` and `engram-l14-r{0,1}of2.bin` (~94 GiB a Spark,
+  4 KiB header + 264-byte rows of 256 E4M3 values + 8 E8M0 scales, only the rank's hash-column rows), verifying sampled
+  rows against the release. The full source shards stay in `HF_CACHE` on the head; the worker packs directly from the
+  NFS volume (no head staging).
+- **Engine patch `zig/patches/0083-engram-packed-shards.patch`**: reads packed per-rank shards when
+  `TF_DS_ENGRAM_PACKED=1` (recipe `ENGRAM_PACKED`, default 1): `Tables.openPacked` checks header/span/file length,
+  `EngramHost.init` checks the span against the rank's hash columns, the pool and AIO read one 264-byte record per row
+  instead of a weight read plus a scale read, and `rank_identity` fingerprints the packed layout by layer/total
+  rows/row bytes (the two ranks' shard names and spans differ). `ENGRAM_PACKED=0` keeps the original safetensors reader
+  unchanged. The packed bytes are the same FP8 values; replies must be identical.
+- **Recipe**: `ENGRAM_PACKED` (0|1, default 1), `ENGRAM_PACK_LAYERS` (default `1,14`), `ENGRAM_PACK_REPO/REF`; defaults
+  for `HEAD_ENGRAM_DIR`/`WORKER_ENGRAM_DIR` become `.../engram-<rev>-r0` and `.../engram-<rev>-r1` when packed; the
+  prepared marker includes `ENGRAM_PACKED`, `HEAD_ENGRAM_DIR` and `ENGRAM_PACK_LAYERS`; `start.sh` preflights both ranks'
+  packed shards; `port_engram_check` compares the normalized packed layout; docs in `docs/engram-pack.md`.
+- **Disk**: worker ~94 GiB packed instead of ~203 GB full copy (old full copy can be removed after a verified start);
+  head keeps the ~203 GB source in `HF_CACHE` plus ~94 GiB packed rank 0. `ENGRAM_PACKED=0 ./start.sh restart` rolls back.
+  Not run on the pair yet; local Zig host tests cover the packed reader, AIO path, span validation and fingerprint
+  layout.
+
 ## 2026-12-15 — fix image input on the 1214 chat template
 
 - **Removed the string-`content` and user text-block `<｜deepseek_image｜>` guards from `model/chat_template.jinja`**

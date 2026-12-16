@@ -3,17 +3,20 @@
 # 1017 EAQ v1 pack is selected with MODEL_ID=Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw) with TensorFold's native engine. The
 # checkpoint, the kit and the served folder land on this Spark; the worker reads them over NFS:
 #   1. preflight: docker and the GPU on both Sparks, key-based ssh, the link between them
-#   2. the engine image on this Spark (zig/Dockerfile: BertholomusAI's TensorFold fork at TF_REF plus zig/patches, and
-#      the inputs' tools of the fork's four-node branch at INPUTS_REF, on BASE_IMAGE), then on the worker
+#   2. the engine image on this Spark (zig/Dockerfile: BertholomusAI's TensorFold fork at TF_REF plus zig/patches, the
+#      inputs' tools of the fork's four-node branch at INPUTS_REF, and the upstream Engram packer at ENGRAM_PACK_REF, on
+#      BASE_IMAGE), then on the worker
 #      (docker save | docker load: only what it lacks is stored)
 #   3. the checkpoint into HF_CACHE (~198 GiB, resumable), at its pinned revision, and Engram's two tables, the base
 #      model's shards 47 and 48 (~203 GB) with its index and config, at theirs
 #   4. the kernel kit: BertholomusAI's kit/ at KIT_REF, its RoPE tables and image routing bias made from the checkpoint,
 #      every file checked against its MANIFEST (the image bias is the checkpoint's own: the one file allowed to differ)
-#   5. Engram's token map, rank 0's weight file (~106 GB, here) and the folder rank 0 serves (the checkpoint's files
-#      linked, beside model/chat_template.jinja), from the checkpoint, no GPU
+#   5. Engram's token map, rank 0's weight file (~106 GB, here), rank 0's packed Engram shards (~94 GiB, when
+#      ENGRAM_PACKED=1) and the folder rank 0 serves (the checkpoint's files linked, beside model/chat_template.jinja),
+#      from the checkpoint, no GPU
 #   6. a read-only NFS volume of this Spark's HF_CACHE on the worker, checked: every file a rank reads, by size
-#   7. on the worker's own disk: Engram's tables, and rank 1's weight file (~106 GB, written there from the NFS volume)
+#   7. on the worker's own disk: rank 1's packed Engram shards (~94 GiB, when ENGRAM_PACKED=1) or the full Engram
+#      tables (when ENGRAM_PACKED=0), and rank 1's weight file (~106 GB, written there from the NFS volume)
 # ./start.sh runs this by itself when needed. Safe to re-run: every step skips work that is already done.
 # Pass --rebuild to rebuild the image from scratch; PULL=0 never pulls a published image. VERIFY_SHA=1 also checks Engram's shards against the sha256 the
 # checkpoint's model card lists (a few minutes of reading 203 GB).
@@ -34,6 +37,10 @@ for arg in "$@"; do
   esac
 done
 ablit_notice
+[[ "$ENGRAM_PACKED" =~ ^[01]$ ]] || die "ENGRAM_PACKED is 0 or 1, not $ENGRAM_PACKED"
+[[ "$ENGRAM_PACK_LAYERS" =~ ^[0-9]+(,[0-9]+)*$ ]] || die "ENGRAM_PACK_LAYERS is comma-separated layer ids such as 1,14, not '$ENGRAM_PACK_LAYERS'"
+[[ "$ENGRAM_PACKED" != 1 || ( -n "$HEAD_ENGRAM_DIR" && -n "$WORKER_ENGRAM_DIR" ) ]] ||
+  die "ENGRAM_PACKED=1 needs HEAD_ENGRAM_DIR (rank 0's folder) and WORKER_ENGRAM_DIR (rank 1's folder on the worker) set; set them or ENGRAM_PACKED=0"
 
 # ---------------------------------------------------------------- 1. preflight
 mkdir -p "$STATE_DIR" "$HF_CACHE/hub"
@@ -75,13 +82,14 @@ if [[ $REBUILD -eq 0 && "${PULL:-1}" == 1 && "$built" != "$hash" ]]; then
 fi
 if [[ $REBUILD -eq 1 || "$built" != "$hash" ]]; then
   docker image inspect "$BASE_IMAGE" >/dev/null 2>&1 || { log "Pulling $BASE_IMAGE"; docker pull "$BASE_IMAGE" >/dev/null; }
-  log "Building $IMAGE (TensorFold ${TF_REF:0:12} + inputs' tools ${INPUTS_REF:0:12}, $(compgen -G 'zig/patches/*.patch' | wc -l) engine + $(compgen -G 'zig/patches-inputs/*.patch' | wc -l) inputs patches, Zig $ZIG_VERSION; two Zig builds, ~6 min on a Spark)"
+  log "Building $IMAGE (TensorFold ${TF_REF:0:12} + inputs' tools ${INPUTS_REF:0:12} + Engram packer ${ENGRAM_PACK_REF:0:12}, $(compgen -G 'zig/patches/*.patch' | wc -l) engine + $(compgen -G 'zig/patches-inputs/*.patch' | wc -l) inputs patches, Zig $ZIG_VERSION; three Zig builds, ~6 min on a Spark)"
   ctx=$(mktemp -d "$STATE_DIR/build.XXXXXX")
   trap 'rm -rf -- "$ctx"' EXIT
   mkdir -p "$ctx/zig"; cp -r zig/patches "$ctx/zig/patches"; cp -r zig/patches-inputs "$ctx/zig/patches-inputs"; cp zig/Dockerfile "$ctx/Dockerfile"
   nocache=(); [[ $REBUILD -eq 1 ]] && nocache=(--no-cache)
   docker build "${nocache[@]}" -t "$IMAGE" -f "$ctx/Dockerfile" --build-arg BASE_IMAGE="$BASE_IMAGE" \
     --build-arg TF_REPO="$TF_REPO" --build-arg TF_REF="$TF_REF" --build-arg INPUTS_REF="$INPUTS_REF" \
+    --build-arg ENGRAM_PACK_REPO="$ENGRAM_PACK_REPO" --build-arg ENGRAM_PACK_REF="$ENGRAM_PACK_REF" \
     --build-arg ZIG_VERSION="$ZIG_VERSION" --build-arg ZIG_SHA256="$ZIG_SHA256" --build-arg ZIG_MIRRORS="$ZIG_MIRRORS" \
     --build-arg PATCHES_HASH="$hash" "$ctx"
   rm -rf -- "$ctx"; trap - EXIT
@@ -244,6 +252,30 @@ if [[ "$tm" == "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[
 else
   warn "the token map ($tm) differs from the kit's recorded one: the checkpoint's tokenizer is not the one the kit was recorded with (the map has the config's compressed-vocabulary size, which make_token_map.py checks)"
 fi
+# ---------------------------------------------------------------- 5b. packed Engram shards (ENGRAM_PACKED=1)
+if [[ "$ENGRAM_PACKED" == 1 ]]; then
+  IFS=',' read -ra pack_layers <<<"$ENGRAM_PACK_LAYERS"
+  ESNAP_REL="${ESNAP#"$HF_CACHE"/}"
+  r0_ok=1
+  for l in "${pack_layers[@]}"; do [[ -s "$HEAD_ENGRAM_DIR/engram-l${l}-r0of2.bin" ]] || r0_ok=0; done
+  [[ -s "$HEAD_ENGRAM_DIR/engram-manifest.json" ]] || r0_ok=0
+  if [[ "$r0_ok" == 1 ]]; then
+    log "Packed Engram shards of rank 0: ready ($HEAD_ENGRAM_DIR)"
+  else
+    mkdir -p "$HEAD_ENGRAM_DIR"
+    free=$(df -B1 --output=avail "$HEAD_ENGRAM_DIR" | tail -1)
+    (( free > 100 * 1024 ** 3 )) || die "$HEAD_ENGRAM_DIR has $(( free / 1024 ** 3 )) GiB free: rank 0's packed Engram shards need ~94 GiB (and room while packing)"
+    find "$HEAD_ENGRAM_DIR" -maxdepth 1 \( -name 'engram-l*-r0of2.bin' -o -name 'engram-l*-r0of2.bin.part' -o -name 'engram-manifest.json' \) -delete
+    log "Packing rank 0 Engram shards into $HEAD_ENGRAM_DIR (~94 GiB)"
+    in_hf -v "$HEAD_ENGRAM_DIR:/out" --entrypoint tf-dsv41-engram-pack "$IMAGE" \
+      pack "/hf/$ESNAP_REL" /out --layers "$ENGRAM_PACK_LAYERS" --rank 0 --world 2 >/dev/null ||
+      die "packing rank 0's Engram shards failed"
+    in_hf -v "$HEAD_ENGRAM_DIR:/out" --entrypoint tf-dsv41-engram-pack "$IMAGE" \
+      verify "/hf/$ESNAP_REL" /out --layers "$ENGRAM_PACK_LAYERS" --rank 0 --world 2 --samples 1024 >/dev/null ||
+      die "rank 0's packed Engram shards failed verification"
+    log "Rank 0's packed Engram shards verified against the release"
+  fi
+fi
 # the weight file the engine looks for: its name carries the index's hash (tf-dsv41-rank-cache --index-only)
 want=$(in_hf --entrypoint bash "$IMAGE" -c "tf-dsv41-rank-cache $SNAP_C /tmp/x 0 2 --index-only | sha256sum | cut -c1-20")
 if [[ -f "$DATA_DIR/rank-cache/rank0of2-$want.bin" ]]; then log "Weight file of rank 0: ready"
@@ -280,17 +312,38 @@ log "Worker ($(worker_host 1)) reads the checkpoint, the kit and rank 0's files 
 
 # ---------------------------------------------------------------- 7. the worker's own disk: Engram's tables, rank 1's weight file
 SNAP_REL="hub/models--${ENGRAM_ID//\//--}/snapshots/$(engram_rev)"
-need=0; for f in "${shards[@]}"; do need=$(( need + $(stat -L -c %s "$ESNAP/$f") )); done
-have=$(worker 1 "d=$WORKER_ENGRAM_DIR; s=0; for f in ${shards[*]}; do [[ -f \$d/\$f ]] && s=\$(( s + \$(stat -L -c %s \$d/\$f) )); done; echo \$s")
-if [[ "$have" == "$need" ]]; then log "Worker: Engram tables on its disk"
+if [[ "$ENGRAM_PACKED" == 1 ]]; then
+  IFS=',' read -ra pack_layers <<<"$ENGRAM_PACK_LAYERS"
+  if worker 1 "d=$WORKER_ENGRAM_DIR; ok=1; for l in ${pack_layers[*]}; do [[ -s \$d/engram-l\$l-r1of2.bin ]] || ok=0; done; [[ -s \$d/engram-manifest.json && \$ok == 1 ]]"; then
+    log "Worker: packed Engram shards of rank 1 ready"
+  else
+    free=$(worker 1 "mkdir -p $WORKER_ENGRAM_DIR && df -B1 --output=avail $WORKER_ENGRAM_DIR | tail -1")
+    # rank 1's weight file (~106 GB) is only needed while it is not on its disk yet
+    spare=10; worker 1 "find $WORKER_CACHE_DIR -maxdepth 1 -name 'rank1of2-*.bin' 2>/dev/null | grep -q ." || spare=130
+    extra=""; if [[ "$spare" == 130 ]]; then extra=", and its weight file ~106 GB (WORKER_CACHE_DIR)"; fi
+    (( free > (100 + spare) * 1024 ** 3 )) || die "$(worker_host 1) has $(( free / 1024 ** 3 )) GiB free: rank 1's packed Engram shards need ~94 GiB in $WORKER_ENGRAM_DIR$extra"
+    log "Worker: packing rank 1 Engram shards on $(worker_host 1) (~94 GiB, read from the NFS volume)"
+    worker 1 "find $WORKER_ENGRAM_DIR -maxdepth 1 \( -name 'engram-l*-r1of2.bin' -o -name 'engram-l*-r1of2.bin.part' -o -name 'engram-manifest.json' \) -delete" ||
+      die "could not clear incomplete packed Engram shards in $WORKER_ENGRAM_DIR on $(worker_host 1)"
+    worker 1 "docker run --rm --network none --user \$(id -u):\$(id -g) -e HOME=/tmp -v '$NFS_VOLUME:/hf:ro' -v $WORKER_ENGRAM_DIR:/out --entrypoint tf-dsv41-engram-pack '$IMAGE' pack '/hf/$SNAP_REL' /out --layers '$ENGRAM_PACK_LAYERS' --rank 1 --world 2" >/dev/null ||
+      die "packing rank 1's Engram shards on $(worker_host 1) failed"
+    worker 1 "docker run --rm --network none --user \$(id -u):\$(id -g) -e HOME=/tmp -v '$NFS_VOLUME:/hf:ro' -v $WORKER_ENGRAM_DIR:/out --entrypoint tf-dsv41-engram-pack '$IMAGE' verify '/hf/$SNAP_REL' /out --layers '$ENGRAM_PACK_LAYERS' --rank 1 --world 2 --samples 1024" >/dev/null ||
+      die "rank 1's packed Engram shards failed verification on $(worker_host 1)"
+    log "Rank 1's packed Engram shards verified against the release on $(worker_host 1)"
+  fi
 else
-  free=$(worker 1 "mkdir -p $WORKER_ENGRAM_DIR && df -B1 --output=avail $WORKER_ENGRAM_DIR | tail -1")
-  # the ~140 GiB for rank 1's weight file is only needed while that file is not on its disk yet
-  spare=150; worker 1 "find $WORKER_CACHE_DIR -maxdepth 1 -name 'rank1of2-*.bin' 2>/dev/null | grep -q ." && spare=10
-  (( free + have > need + spare * 1024 ** 3 )) || die "$(worker_host 1) has $(( free / 1024 ** 3 )) GiB free: Engram's tables need $(( need / 1024 ** 3 )) GiB on its disk (WORKER_ENGRAM_DIR), its weight file ~106 GB (unless it is already there), and $spare GiB to spare"
-  log "Worker: copying Engram's tables to its disk ($(( need / 1024 ** 3 )) GiB over NFS, once)"
-  worker 1 "docker run --rm --network none --user \$(id -u):\$(id -g) -v '$NFS_VOLUME:/hf:ro' -v $WORKER_ENGRAM_DIR:/out --entrypoint bash '$IMAGE' -c 'for f in model.safetensors.index.json config.json ${shards[*]}; do cp /hf/$SNAP_REL/\$f /out/\$f.part && mv /out/\$f.part /out/\$f || exit 1; done'" ||
-    die "copying Engram's tables to $(worker_host 1) failed"
+  need=0; for f in "${shards[@]}"; do need=$(( need + $(stat -L -c %s "$ESNAP/$f") )); done
+  have=$(worker 1 "d=$WORKER_ENGRAM_DIR; s=0; for f in ${shards[*]}; do [[ -f \$d/\$f ]] && s=\$(( s + \$(stat -L -c %s \$d/\$f) )); done; echo \$s")
+  if [[ "$have" == "$need" ]]; then log "Worker: Engram tables on its disk"
+  else
+    free=$(worker 1 "mkdir -p $WORKER_ENGRAM_DIR && df -B1 --output=avail $WORKER_ENGRAM_DIR | tail -1")
+    # the ~140 GiB for rank 1's weight file is only needed while that file is not on its disk yet
+    spare=150; worker 1 "find $WORKER_CACHE_DIR -maxdepth 1 -name 'rank1of2-*.bin' 2>/dev/null | grep -q ." && spare=10
+    (( free + have > need + spare * 1024 ** 3 )) || die "$(worker_host 1) has $(( free / 1024 ** 3 )) GiB free: Engram's tables need $(( need / 1024 ** 3 )) GiB on its disk (WORKER_ENGRAM_DIR), its weight file ~106 GB (unless it is already there), and $spare GiB to spare"
+    log "Worker: copying Engram's tables to its disk ($(( need / 1024 ** 3 )) GiB over NFS, once)"
+    worker 1 "docker run --rm --network none --user \$(id -u):\$(id -g) -v '$NFS_VOLUME:/hf:ro' -v $WORKER_ENGRAM_DIR:/out --entrypoint bash '$IMAGE' -c 'for f in model.safetensors.index.json config.json ${shards[*]}; do cp /hf/$SNAP_REL/\$f /out/\$f.part && mv /out/\$f.part /out/\$f || exit 1; done'" ||
+      die "copying Engram's tables to $(worker_host 1) failed"
+  fi
 fi
 wwant=$(worker 1 "docker run --rm --network none --user \$(id -u):\$(id -g) -e HOME=/tmp -v '$NFS_VOLUME:/hf:ro' --entrypoint bash '$IMAGE' -c 'tf-dsv41-rank-cache $SNAP_C /tmp/x 1 2 --index-only | sha256sum | cut -c1-20'")
 if worker 1 "[[ -f $WORKER_CACHE_DIR/rank1of2-$wwant.bin ]]"; then log "Worker: weight file of rank 1 ready"

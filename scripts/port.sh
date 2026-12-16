@@ -568,6 +568,25 @@ engram_listing() {
   printf '%s' "$out" | LC_ALL=C sort
 }
 
+# engram_packed_listing <dir>: the layout of a packed Engram folder, the same on both ranks: every
+# engram-l<L>-r<R>of<W>.bin header's layer, total row count and row bytes, sorted. Matches rank_identity.packedListing.
+# The rank-specific shard names, spans and sizes are not compared; each rank's loader checks its own shard headers.
+engram_packed_listing() {
+  local d=$1 f h magic layer lo hi total rb out="" restore
+  [[ -d "$d" ]] || return 1
+  restore=$(shopt -p nullglob); shopt -s nullglob
+  for f in "$d"/engram-l*-r*of*.bin; do
+    [[ -f "$f" ]] || continue
+    h=$(od -An -v -tu8 -N48 -- "$f" 2>/dev/null | tr '\n' ' ') || { eval "$restore"; return 1; }
+    read -r magic layer lo hi total rb <<<"$h"
+    [[ "$magic" == "3545544865734873924" && "$rb" == "264" && "$total" != "0" && "$lo" -le "$hi" && "$hi" -le "$total" ]] || { eval "$restore"; return 1; }
+    out+="l$layer:$total:$rb;"$'\n'
+  done
+  eval "$restore"
+  [[ -n "$out" ]] || return 1
+  printf '%s' "$out" | LC_ALL=C sort
+}
+
 # head_engram_dir: rank 0's Engram folder as a path on this Spark: HEAD_ENGRAM_DIR, else the HF snapshot the container
 # reads as /hf/hub/models--<engram>--<rev>/snapshots/<rev> (engram_in_container, scripts/config.sh).
 head_engram_dir() {
@@ -587,19 +606,34 @@ head_engram_dir() {
 # agreement marks engram "shard-only", 0018).
 port_engram_check() {
   port_spill_on || return 0
-  local head hlist wlist snap fix shards="" s
+  local head hlist wlist snap fix shards="" s packed=0
+  [[ "${ENGRAM_PACKED:-0}" == 1 ]] && packed=1
   head=$(head_engram_dir) || return 0
-  hlist=$(engram_listing "$head") || return 0
+  if [[ $packed == 1 ]]; then
+    hlist=$(engram_packed_listing "$head") || return 0
+  else
+    hlist=$(engram_listing "$head") || return 0
+  fi
   if [[ -n "${WORKER_DOWN[1]:-}" ]]; then
     warn "DRY_RUN: $(worker_host 1) cannot be reached: its Engram folder is not compared with rank 0's"
     return 0
   fi
-  if ! wlist=$(worker 1 "$(declare -f engram_listing); engram_listing \"$WORKER_ENGRAM_DIR\" || echo __NO_DIR__"); then
-    warn "could not compare $WORKER_ENGRAM_DIR on $(worker_host 1) with rank 0's Engram folder ($head)"
-    return 0
+  if [[ $packed == 1 ]]; then
+    if ! wlist=$(worker 1 "$(declare -f engram_packed_listing); engram_packed_listing \"$WORKER_ENGRAM_DIR\" || echo __NO_DIR__"); then
+      warn "could not compare $WORKER_ENGRAM_DIR on $(worker_host 1) with rank 0's Engram folder ($head)"
+      return 0
+    fi
+  else
+    if ! wlist=$(worker 1 "$(declare -f engram_listing); engram_listing \"$WORKER_ENGRAM_DIR\" || echo __NO_DIR__"); then
+      warn "could not compare $WORKER_ENGRAM_DIR on $(worker_host 1) with rank 0's Engram folder ($head)"
+      return 0
+    fi
   fi
   [[ "$wlist" == __NO_DIR__ ]] && return 0
   [[ "$hlist" == "$wlist" ]] && return 0
+  if [[ $packed == 1 ]]; then
+    die "the ranks' packed Engram layouts differ (layer, total rows or row bytes), and the engine's rank fingerprint compares that layout. rank 0 ($head) lists [$(printf '%s' "$hlist" | tr '\n' ' ')], rank 1 ($(worker_host 1), $WORKER_ENGRAM_DIR) lists [$(printf '%s' "$wlist" | tr '\n' ' ')]. Rerun scripts/prepare.sh (or set ENGRAM_PACKED=0 for the full safetensors tables). Nothing was stopped."
+  fi
   snap="$HF_CACHE/hub/models--${ENGRAM_ID//\//--}/snapshots/$(engram_rev)"
   fix="$HOME/.cache/dsv41-tensorfold/engram-$(engram_rev | cut -c1-8)"
   for s in $ENGRAM_SHARDS; do shards+=" $snap/$s"; done
