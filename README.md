@@ -23,40 +23,27 @@ Serve **DeepSeek-V4.1-Flash** (`EXL3 1.7.1`, `mul1` codebook, `2.92 bpw`) on two
 
 ## Performance
 
-Measured on 2× NVIDIA DGX Spark (`spark5` + `spark6`, dual-rail 200 GbE RoCEv2, `EXPERT_TOPP=0.85`, DSpark drafts on, strictly 100% unbiased sampling):
+Measured on one pair of **headless** Sparks (neither runs a desktop or GUI) serving **DeepSeek-V4.1-Flash-1214 EXL3 v3**
+(`Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw` @ `8aa45ea4`), with both GPUs capped at 2,200 MHz,
+the configuration in [`.env.example`](.env.example) at the time of these runs: `CONTEXT=1048576`, `POOL_TOKENS=2097152`,
+`TF_CUDA_CARVEOUT=1`/`TF_CUDA_CARVEOUT_MIB=2032`, `PARALLEL=4`, `MAX_TOKENS=32768`, `SESSION_RAM_MIB=512`, `DRAFTS=1`,
+FP8 MoE and dense projections on (`MOE_PREFILL_FP8=1`, `PF_DENSE_FP8=1`). Up to 4 streams, drafts on, real prose and code prompts, sparkDash's cells
+(measured through the API from another machine):
 
-### Decode — SparkDash Prose (`temp 0.7`, thinking on, `top_k 20`)
+| Decode, tok/s (aggregate, per stream, TTFT) | 1 stream | 2 streams | 3 streams | 4 streams |
+| --- | --- | --- | --- | --- |
+| Prose, temperature 0, thinking off, top_k 20 | 68.6 (TTFT 206 ms) | 92.7 total, 49.4 each (TTFT 343 ms) | 117.2 total, 43.4 each (TTFT 468 ms) | 126.5 total, 34.8 each (TTFT 581 ms) |
+| Prose, temperature 0.7, thinking on, top_k 20 | 70.6 (TTFT 277 ms) | 96.0 total, 51.2 each (TTFT 277 ms) | 124.8 total, 46.4 each (TTFT 326 ms) | 126.0 total, 35.5 each (TTFT 490 ms) |
+| Code, temperature 0, thinking off, top_k 20 | 120.8 (TTFT 270 ms) | 148.4 total, 79.4 each (TTFT 409 ms) | 148.4 total, 54.7 each (TTFT 482 ms) | 151.7 total, 43.5 each (TTFT 544 ms) |
+| Code, temperature 0.7, thinking on, top_k 20 | 73.0 (TTFT 362 ms) | 92.6 total, 52.3 each (TTFT 389 ms) | 101.9 total, 42.0 each (TTFT 530 ms) | 119.6 total, 37.7 each (TTFT 571 ms) |
 
-| Concurrency | Aggregate (tok/s) | Per-Stream (tok/s) | TTFT |
-| --- | ---: | ---: | ---: |
-| **×1** | **64.5** | **64.5** | `270 ms` |
-| **×2** | **91.8** | **47.6** | `423 ms` |
-| **×3** | **102.7** | **37.5** | `562 ms` |
-| **×4** | **117.9** | **31.4** | `684 ms` |
+| Prefill, prompt tokens | 1K | 2K | 4K | 8K | 16K | 32K | 64K | 128K | 256K |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| tok/s | 3,483.4 | 3,599.3 | 2,921.2 | 3,091.7 | 3,143.7 | 3,132.5 | 3,028.6 | 2,805.1 | 2,443.9 |
+| TTFT | 552 ms | 827 ms | 1.66 s | 2.91 s | 5.47 s | 10.72 s | 21.90 s | 46.99 s | 107.53 s |
+| Prompt tokens counted | 1,045 | 2,068 | 4,114 | 8,219 | 16,402 | 32,792 | 65,554 | 131,096 | 262,166 |
 
-### Prefill — SparkDash (2K → 256K)
-
-| Context | Prompt Tokens | Prefill (tok/s) | TTFT |
-| --- | ---: | ---: | ---: |
-| **2K** | `2,068` | **3,010.2** | `911 ms` |
-| **4K** | `4,114` | **2,734.2** | `1.73 s` |
-| **8K** | `8,208` | **2,920.1** | `3.03 s` |
-| **16K** | `16,402` | **3,021.9** | `5.65 s` |
-| **32K** | `32,788` | **3,016.1** | `11.09 s` |
-| **64K** | `65,554` | **2,915.1** | `22.71 s` |
-| **128K** | `131,090` | **2,712.9** | `48.55 s` |
-| **256K** | `262,160` | **2,375.6** | `110.58 s` |
-
-### Decode — Non-Greedy Prose (`T=1.0`, thinking on) & Additional Workloads
-
-| Benchmark | Result | Notes |
-| --- | ---: | --- |
-| **Prose `T=1.0` (`top_p=1.0 / 0.95`, C=1..4)** | **60.4 / 82.9 / 98.9 / 112.6 tok/s** | up to **65.5 tok/s** C=1, **115.1 tok/s** C=4 |
-| **Code `T=1.0 / T=0.7` (`top_p=0.95`, C=1)** | **86–93 tok/s** | up to **99.0 tok/s** peak |
-| **OpenAI `prediction` Copy-Drafting (`T=0`, C=1)** | **196.4 tok/s** | **2.07×** speedup vs `95.0 tok/s` off (0 diffs; `COPY_DRAFTER=1`, `COPY_FIRST=1`, `PREDICTION=1`) |
-| **`tools/bench.py` Decode C=1 / Multi C=4 (`T=0`)** | **55.9 / 119.3 tok/s** | **124.7 tok/s** peak C=4 |
-| **Structured `T=0` (C=1)** | **131.6 tok/s** | exact greedy SHA parity |
-| **Needle-in-a-Haystack (8K / 32K / 128K)** | **3/3 PASS** | `2,621–2,745 tok/s` prefill |
+The 1K and 2K prefill results are low confidence.
 
 ---
 
