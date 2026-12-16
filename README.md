@@ -15,7 +15,7 @@ Serve **DeepSeek-V4.1-Flash** (`EXL3 1.7.1`, `mul1` codebook, `2.92 bpw`) on two
 
 - **API:** OpenAI-compatible & Anthropic Messages at `http://<head>:8888/v1` (thinking on/off, tool calling, OpenAI `prediction` copy-drafting, 1214 `tokenize_prompt` control-token boundaries, **vision up to 50 images + video (`video_url`)**, DSpark speculative decoding).
 - **Engine:** Upstream [ashhart/TensorFold](https://github.com/ashhart/TensorFold) (`83b5b7f1`, Zig 0.17.0, `sm_121`) + 77 CUDA/Zig patches (`zig/patches-upstream/0001`–`0077`), TP=2 (one rank per Spark) + GPU vision/video sidecar (`dsv41-vision` on rank 0). Patch `0077` ports legacy FP8 E4M3 routed-MoE prefill (`MOE_PREFILL_FP8=1`) onto the upstream `block_prefill_moe`/`x3gm` path.
-- **Total KV Cache:** **1,572,864 tokens (1.5M) shared FP8 MLA KV pool** (`fp8_bf16`, `1,790 B/token`, `2.62 GiB/rank`, replicated `KV_SPLIT=0`) with **1,048,576 tokens (1M) native max context per stream** across up to **4 concurrent streams** (`PARALLEL=4`), leaving `~5.2–6.3 GiB` free RAM per Spark after load (including GPU vision sidecar). Optional `DISPLAY_KV_MIB` uses the headless GB10 display carveout through upstream `TF_CUDA_CARVEOUT` (off by default; legacy live value `2032`).
+- **Total KV Cache:** **1,572,864 tokens (1.5M) shared FP8 MLA KV pool** (`fp8_bf16`, `1,790 B/token`, `2.62 GiB/rank`, replicated `KV_SPLIT=0`) with **1,048,576 tokens (1M) native max context per stream** across up to **4 concurrent streams** (`PARALLEL=4`), leaving `~5.2–6.3 GiB` free RAM per Spark after load (including GPU vision sidecar). Optional `TF_CUDA_CARVEOUT=1` with `TF_CUDA_CARVEOUT_MIB` uses the headless GB10 display carveout through the upstream engine path (off by default; legacy live value `2032`; `TF_DRM_CARD` empty auto-detects each rank's card).
 - **Versions:** `main` / tag `v1214` serves **DeepSeek-V4.1-Flash-1214** (`mul1` EXL3); for the older **1017** checkpoint (`mcg` EXL3), use `git checkout v1017` (or branch `1017`).
 - **One command:** `./start.sh` prepares and starts both ranks; `./stop.sh` stops both cleanly.
 
@@ -78,7 +78,7 @@ git clone https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks.gi
 cd DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks
 cp scripts/local.sh.example scripts/local.sh
 # Edit scripts/local.sh: set WORKER, FABRIC_PEER, MODEL_DIR, WORKER_MODEL_DIR
-# Optional: copy the headless reference env (MOE_PREFILL_FP8=1, DISPLAY_KV_MIB=2032; set DISPLAY_KV_MIB=0 if the Spark has a display)
+# Optional: copy the headless reference env (MOE_PREFILL_FP8=1, TF_CUDA_CARVEOUT=1, TF_CUDA_CARVEOUT_MIB=2032; set TF_CUDA_CARVEOUT=0 if the Spark has a display)
 cp .env.example .env
 # Download the EXL3 mul1 checkpoint (198 GiB) to MODEL_DIR on the head; prepare.sh does not fetch it, only syncs it to the worker
 hf download Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw \
@@ -125,7 +125,7 @@ Settings load in order: environment → `scripts/local.sh` → `.env` → defaul
 | `PF_DENSE_FP8` | `1` | Native `sm_121` FP8 Tensor Core (`QMMA.16832`) EXL3 `mul1` dense prefill |
 | `MOE_PREFILL_FP8` | `1` | FP8 E4M3 routed-MoE prefill (`TF_DSV41_MOE_PREFILL_FP8`, patch `0077`): ragged routed widths run per-width FP8 groups; shared expert stays on its stored-projection group; first calls self-check vs bf16 and disarm on failure; `0` = bf16 |
 | `TF_DSV41_MOE_PREFILL_FP8_PROFILE`, `_DEBUG`, `_VERIFY` | *(unset)* | Optional patch `0077` engine diagnostics forwarded by `config.sh` when set: profile both paths on every prompt MoE call, log the first prep work-list, or set the self-check call count |
-| `DISPLAY_KV_MIB`, `DISPLAY_KV_CARD` | `0`, *(empty)* | Optional headless GB10 framebuffer-reserve KV carveout via upstream `TF_CUDA_CARVEOUT=1`/`TF_CUDA_CARVEOUT_MIB`: `0` off or whole 16 MiB steps up to 2032 (legacy live `2032`); empty card resolves each rank's nvidia `/dev/dri/cardN` from `/dev/dri/by-path`, or set a `/dev/dri/cardN` for both ranks |
+| `TF_CUDA_CARVEOUT`, `TF_CUDA_CARVEOUT_MIB`, `TF_DRM_CARD` | `0`/*(empty)*, `1792`, *(empty)* | Optional headless GB10 framebuffer-reserve KV carveout (upstream engine env): `TF_CUDA_CARVEOUT=1` enables it (`0`/empty off), `TF_CUDA_CARVEOUT_MIB` is whole 16 MiB steps up to 2032 (legacy live `2032`, engine default `1792`); empty `TF_DRM_CARD` auto-detects each rank's nvidia `/dev/dri/cardN` from `/dev/dri/by-path`, or set a `/dev/dri/cardN` for both ranks. Legacy `DISPLAY_KV_MIB`/`DISPLAY_KV_CARD` and `TF_DS_DISPLAY_KV_*` aliases accepted |
 | `THINKING`, `REASONING_EFFORT` | `1`, `high` | Default reasoning mode |
 | `FLOOR_GIB`, `FLOOR_HARD_GIB`, `SERVE_DIP_GIB`, `MEMGUARD_GIB` | `3.5` / `2.0` / `2.0` / `2.0` | Memory admission floors, serve-dip reserve (`4.0 GiB` post-boot required), and `memguard` watchdog |
 | `HOST`, `PORT`, `SERVED_NAME` | `0.0.0.0`, `8888`, `DeepSeek-V4.1-Flash-1214` | API bind address and served model name |
@@ -137,7 +137,7 @@ Settings load in order: environment → `scripts/local.sh` → `.env` → defaul
 - **`prepare.sh`: `MODEL_DIR does not exist`** — the EXL3 checkpoint is not downloaded by `prepare.sh`. Fetch it with the `hf download` line in [Quick Start](#quick-start) (or point `MODEL_DIR` at where it already is), then re-run `./scripts/prepare.sh`; finished steps are skipped.
 - **Engram download: `PermissionError` under `~/.cache/huggingface/hub/.locks`** — an earlier container wrote that cache as root. Set `HF_CACHE` in `scripts/local.sh` to a directory you own (for example `HF_CACHE=$HOME/.cache/dsv41-hf`) and re-run `./scripts/prepare.sh`.
 - **`start.sh`: `PoolDoesNotFit` after the weights load** — each rank checks `MemAvailable - pool - measured boot growth - SERVE_DIP_GIB >= FLOOR_HARD_GIB` and both ranks exit (code 70) when either fails; the failing rank's `error: kv:` line shows the numbers. First stop anything else holding memory on either Spark (another model server, also one with a Docker restart policy). If it still does not fit (for example with a desktop session on the head), lower `POOL_TOKENS` (e.g. `1048576`) or set `VISION_ON_WORKER=1` in `scripts/local.sh`. You can also cap graph memory growth with `GRAPH_FLOOR_GIB=3.5` and `GRAPHS_MAX=24`. Boot growth varies by about a GiB between launches, so treat the "largest that does" hint as approximate.
-- **`DISPLAY_KV_MIB` carveout fails to open** — the upstream `TF_CUDA_CARVEOUT` DRM path needs a headless Spark (no connected display using the card) and the nvidia `/dev/dri/cardN` node. Set `DISPLAY_KV_MIB=0` to disable it, or set `DISPLAY_KV_CARD=/dev/dri/cardN` explicitly if the by-path lookup picks the wrong node; `start.sh` logs the resolved card per rank before launch.
+- **`TF_CUDA_CARVEOUT` carveout fails to open** — the upstream `TF_CUDA_CARVEOUT` DRM path needs a headless Spark (no connected display using the card) and the nvidia `/dev/dri/cardN` node. Set `TF_CUDA_CARVEOUT=0` to disable it, or set `TF_DRM_CARD=/dev/dri/cardN` explicitly if the by-path lookup picks the wrong node; `start.sh` logs the resolved card per rank before launch.
 
 ---
 

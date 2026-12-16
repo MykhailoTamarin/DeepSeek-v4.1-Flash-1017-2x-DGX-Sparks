@@ -27,13 +27,14 @@ done
 (( PARALLEL <= 16 )) || die "PARALLEL is 1 to 16, not $PARALLEL"
 [[ -z "$REASONING_EFFORT" || "$REASONING_EFFORT" =~ ^(low|medium|high|xhigh|max)$ ]] || die "REASONING_EFFORT must be low, medium, high, xhigh or max"
 [[ "$MOE_PREFILL_FP8" =~ ^[01]$ ]] || die "MOE_PREFILL_FP8 must be 0 or 1, not $MOE_PREFILL_FP8"
-[[ "$DISPLAY_KV_MIB" =~ ^(0|[1-9][0-9]*)$ ]] && (( DISPLAY_KV_MIB <= 2032 && DISPLAY_KV_MIB % 16 == 0 )) || die "DISPLAY_KV_MIB is 0 (off) or whole steps of 16 up to 2032, not $DISPLAY_KV_MIB"
+[[ -z "$TF_CUDA_CARVEOUT" || "$TF_CUDA_CARVEOUT" =~ ^[01]$ ]] || die "TF_CUDA_CARVEOUT must be 0 (off) or 1 (on), not $TF_CUDA_CARVEOUT"
+[[ "$DISPLAY_KV_MIB" =~ ^(0|[1-9][0-9]*)$ ]] && (( DISPLAY_KV_MIB <= 2032 && DISPLAY_KV_MIB % 16 == 0 )) || die "TF_CUDA_CARVEOUT_MIB is 0 (off) or whole steps of 16 up to 2032, not $DISPLAY_KV_MIB"
 nccl_extra_collect
 check_workers
 need_workers
 
-# Display KV card node per rank (TF_CUDA_CARVEOUT): cardN is not stable, so an empty DISPLAY_KV_CARD
-# resolves each Spark's nvidia DRM card from /dev/dri/by-path before anything is stopped.
+# Display KV card node per rank (TF_CUDA_CARVEOUT): cardN is not stable, so an empty TF_DRM_CARD
+# auto-detects each Spark's nvidia DRM card from /dev/dri/by-path before anything is stopped.
 DISPLAY_KV_CARD0= DISPLAY_KV_CARD1=
 if (( DISPLAY_KV_MIB > 0 )); then
   if [[ -n "$DISPLAY_KV_CARD" ]]; then
@@ -43,10 +44,10 @@ if (( DISPLAY_KV_MIB > 0 )); then
     DISPLAY_KV_CARD1=$DISPLAY_KV_CARD0
     (( DRY )) || DISPLAY_KV_CARD1=$(worker 1 'for p in /dev/dri/by-path/*-card; do [ -e "$p" ] || continue; c=$(readlink -f "$p"); d=$(readlink -f "/sys/class/drm/${c##*/}/device/driver" 2>/dev/null); [ "${d##*/}" = nvidia ] && { echo "$c"; exit 0; }; done; echo /dev/dri/card0') || DISPLAY_KV_CARD1=$DISPLAY_KV_CARD0
   fi
-  [[ "$DISPLAY_KV_CARD0" =~ ^/dev/dri/card[0-9]+$ ]] || die "DISPLAY_KV_CARD resolved to '$DISPLAY_KV_CARD0' here, not a /dev/dri/cardN node: set DISPLAY_KV_CARD explicitly"
-  [[ "$DISPLAY_KV_CARD1" =~ ^/dev/dri/card[0-9]+$ ]] || die "DISPLAY_KV_CARD resolved to '$DISPLAY_KV_CARD1' on $(worker_host 1), not a /dev/dri/cardN node: set DISPLAY_KV_CARD explicitly"
-  (( DRY )) || [[ -e "$DISPLAY_KV_CARD0" ]] || die "the display KV card node $DISPLAY_KV_CARD0 does not exist here: set DISPLAY_KV_CARD explicitly"
-  log "Display KV: ${DISPLAY_KV_MIB} MiB on $DISPLAY_KV_CARD0 here, $DISPLAY_KV_CARD1 on $(worker_host 1)"
+  [[ "$DISPLAY_KV_CARD0" =~ ^/dev/dri/card[0-9]+$ ]] || die "TF_DRM_CARD resolved to '$DISPLAY_KV_CARD0' here, not a /dev/dri/cardN node: set TF_DRM_CARD explicitly"
+  [[ "$DISPLAY_KV_CARD1" =~ ^/dev/dri/card[0-9]+$ ]] || die "TF_DRM_CARD resolved to '$DISPLAY_KV_CARD1' on $(worker_host 1), not a /dev/dri/cardN node: set TF_DRM_CARD explicitly"
+  (( DRY )) || [[ -e "$DISPLAY_KV_CARD0" ]] || die "the TF_DRM_CARD node $DISPLAY_KV_CARD0 does not exist here: set TF_DRM_CARD explicitly"
+  log "Display KV: TF_CUDA_CARVEOUT=1, ${DISPLAY_KV_MIB} MiB on $DISPLAY_KV_CARD0 here, $DISPLAY_KV_CARD1 on $(worker_host 1)"
 fi
 
 # Rank 0 command

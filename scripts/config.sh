@@ -247,14 +247,36 @@ LOG_MAX_FILE="${LOG_MAX_FILE:-3}"
 HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"
 
 # ---------------------------------------------------------------- display KV carveout
-# Upstream TF_CUDA_CARVEOUT path (legacy 0039): place KV pool tensors on the headless GB10 framebuffer
-# reserve first, so their bytes leave host MemAvailable. DISPLAY_KV_MIB is 0 (off, default) or whole
-# 16 MiB steps up to 2032 (the legacy live value). DISPLAY_KV_CARD empty resolves each rank's nvidia
-# DRM card from /dev/dri/by-path at start; a set /dev/dri/cardN is used on both ranks. Both ranks take
-# DISPLAY_KV_MIB; start.sh also passes each rank's card node (--device CARD:CARD:rw) and TF_DRM_CARD.
-# Legacy aliases TF_DS_DISPLAY_KV_MIB / TF_DS_DISPLAY_KV_CARD are accepted when the recipe knobs are unset.
-DISPLAY_KV_MIB="${DISPLAY_KV_MIB:-${TF_DS_DISPLAY_KV_MIB:-0}}"
-DISPLAY_KV_CARD="${DISPLAY_KV_CARD:-${TF_DS_DISPLAY_KV_CARD:-}}"
+# Upstream TF_CUDA_CARVEOUT path: place KV pool tensors on the headless GB10 framebuffer reserve first,
+# so their bytes leave host MemAvailable. Configure it with the engine variables:
+#   TF_CUDA_CARVEOUT=1        enables the carveout (0 or empty = off, default)
+#   TF_CUDA_CARVEOUT_MIB=N    whole 16 MiB steps up to 2032 (engine default when unset: 1792)
+#   TF_DRM_CARD=/dev/dri/cardN  optional; empty auto-detects each rank's nvidia DRM card from
+#                             /dev/dri/by-path at start, or a set card is used on both ranks.
+# start.sh passes each rank's card node (--device CARD:CARD:rw) and TF_DRM_CARD to the container, and
+# forwards the carveout settings to both ranks. Legacy DISPLAY_KV_MIB/DISPLAY_KV_CARD and
+# TF_DS_DISPLAY_KV_MIB/CARD aliases are accepted when the engine variables are unset.
+TF_CUDA_CARVEOUT="${TF_CUDA_CARVEOUT:-}"
+TF_CUDA_CARVEOUT_MIB="${TF_CUDA_CARVEOUT_MIB:-}"
+TF_DRM_CARD="${TF_DRM_CARD:-}"
+_legacy_kv_mib="${DISPLAY_KV_MIB:-${TF_DS_DISPLAY_KV_MIB:-}}"
+_legacy_kv_card="${DISPLAY_KV_CARD:-${TF_DS_DISPLAY_KV_CARD:-}}"
+if [[ -z "$TF_CUDA_CARVEOUT" && -n "$_legacy_kv_mib" ]]; then
+  if [[ "$_legacy_kv_mib" =~ ^0+$ ]]; then
+    TF_CUDA_CARVEOUT=0
+  else
+    TF_CUDA_CARVEOUT=1
+    [[ -n "$TF_CUDA_CARVEOUT_MIB" ]] || TF_CUDA_CARVEOUT_MIB="$_legacy_kv_mib"
+  fi
+fi
+[[ -n "$TF_DRM_CARD" || -z "$_legacy_kv_card" ]] || TF_DRM_CARD="$_legacy_kv_card"
+case "$TF_CUDA_CARVEOUT" in
+  1) DISPLAY_KV_MIB="${TF_CUDA_CARVEOUT_MIB:-1792}" ;;
+  ""|0) DISPLAY_KV_MIB=0 ;;
+  *) DISPLAY_KV_MIB="$TF_CUDA_CARVEOUT" ;; # let start.sh report the invalid value
+esac
+DISPLAY_KV_CARD="$TF_DRM_CARD"
+unset _legacy_kv_mib _legacy_kv_card
 display_kv_card() {
   local p c drv
   for p in /dev/dri/by-path/*-card; do
