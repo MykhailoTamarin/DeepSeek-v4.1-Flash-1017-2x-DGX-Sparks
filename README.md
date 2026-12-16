@@ -86,9 +86,10 @@ DRY_RUN=1 ./start.sh                              # prints what it would do; cha
 `WORKER` is the worker's ssh target. The ranks talk over the route to it: if it is on another network than the link, set
 `FABRIC_PEER` to the worker's CX7 address. The worker needs no copy of this repository.
 
-The first run sets up both Sparks ([what it does](docs/how-it-works.md)): the image on each (two Zig builds, ~6 minutes on a Spark), the checkpoint (~198 GiB)
+The first run sets up both Sparks ([what it does](docs/how-it-works.md)): the image on each (three Zig builds, ~6 minutes on a Spark), the checkpoint (~198 GiB)
 and Engram's tables (~203 GB) downloaded on the head, the kit checked, both ranks' weight files written, Engram's tables
-and rank 1's weight file on the worker's disk. Later starts load ~98 GiB of weights on each Spark. `start.sh` shows each
+repacked per rank (~94 GiB a Spark by default, `ENGRAM_PACKED=1`, see [Engram packing](docs/engram-pack.md)) and rank 1's
+weight file on the worker's disk. Later starts load ~98 GiB of weights on each Spark. `start.sh` shows each
 step and the server's log, runs a smoke test through both ranks, and prints `DeepSeek-V4.1-Flash-1214 is now LIVE!
 on port 8888` with the endpoint.
 
@@ -139,6 +140,7 @@ Settings come from the environment, `scripts/local.sh` or `.env`; every setting 
 | `THINKING`, `REASONING_EFFORT` | 1, empty | think first unless a request turns it off; the default effort |
 | `DRAFTS` | 1 | the checkpoint's DSpark draft blocks (drafted replies equal plain ones) |
 | `MODEL_ID` | `Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw` | model selector; set `Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw` for the earlier 1017 EAQ v1 pack — see [Switching between the two supported models](#switching-between-the-two-supported-models) |
+| `ENGRAM_PACKED` | 1 | `1`: per-rank packed Engram row shards (~94 GiB a Spark, one read per row); `0`: the original safetensors tables — see [Engram packing](docs/engram-pack.md) |
 | `ABLIT` | 0 | `1` applies the Keys overlay ([abliterated mode](docs/abliterated.md)) |
 | `API_KEY` | 0 | `1` makes rank 0 require a key; the API is open on the network by default |
 | `HOST`, `PORT`, `SERVED_NAME` | 0.0.0.0, 8888, `DeepSeek-V4.1-Flash-1214` | |
@@ -156,6 +158,7 @@ decode (`live`, the default; `zig/patches/README.md`, `0065`).
 - [Requirements](docs/requirements.md): hardware, link, ssh, disk, NFS and what gets downloaded
 - [How `start.sh` and `prepare.sh` work](docs/how-it-works.md)
 - [Configuration](docs/configuration.md): every setting, and the log settings
+- [Engram packing](docs/engram-pack.md): `ENGRAM_PACKED=1` (default), disk, verification, rollback and cleanup
 - [Memory and safety](docs/memory-and-safety.md): `CONTEXT` and `POOL`, admission, `memguard`, the head's headroom
 - [Spill v2 and KV sharding](docs/spill-and-kv-sharding.md) (ported, off by default) and [the port's settings](docs/PORT-RECIPE.md)
 - [Abliterated mode](docs/abliterated.md)
@@ -187,7 +190,7 @@ tools/toolcheck.py, needle.py, end_of_turn.py, anthropiccheck.py   single checks
 tools/claims/                checks of a patch's promise against a running server
 docs/zig-engine.md           how the pieces fit, and what is not verified
 docs/measurements.md       what was checked and measured on a pair of Sparks
-docs/requirements.md, how-it-works.md, configuration.md, memory-and-safety.md, abliterated.md, spill-and-kv-sharding.md
+docs/requirements.md, how-it-works.md, configuration.md, engram-pack.md, memory-and-safety.md, abliterated.md, spill-and-kv-sharding.md
                              the recipe's setup, settings and safety notes, one page each
 docs/PORT-RECIPE.md          the GLM port's settings, their engine mapping, deploy and rollback
 docs/FORK-DEPLOY.md          updating and rolling back the port fork that serves on gx10-a

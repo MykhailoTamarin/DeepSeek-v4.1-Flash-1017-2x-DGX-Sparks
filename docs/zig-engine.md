@@ -12,6 +12,7 @@ serves the API and drives the rounds, rank 1 (`tf-dsv41-lanes`) follows. Credits
 | --- | --- |
 | `tensorfold-native`, `tf-dsv41-lanes` | BertholomusAI's `bertholomus/TensorFold`, branch `deepseek-v41-zig`, commit `fbbc971` (`TF_REF`), plus `zig/patches/*.patch` (applied in filename order; [`../zig/patches/README.md`](../zig/patches/README.md)), built with Zig 0.17.0 and nvcc (sm_121 fatbins are embedded in the binary) |
 | `tf-dsv41-rank-cache`, `make_token_map.py`, `make_rope.py`, `make_bias_vl.py` | the same fork's branch `deepseek-v41-zig-tp4`, commit `5940208` (`INPUTS_REF`); only these four files are kept |
+| `tf-dsv41-engram-pack` | upstream `ashhart/TensorFold` at `83b5b7f` (`ENGRAM_PACK_REF`, the pin `develop` uses): a host-only tool that packs the base release's Engram tables into per-rank row shards (`engram-l<L>-r<R>of<W>.bin`); only the binary is kept |
 | the kernel kit (`TF_DS_KIT`, `TENSORFOLD_CUDA_KERNELS=<kit>/aot`) | not in the image: `kit/` of BertholomusAI's `deepseek-v4.1-tensorfold-tp2-2xgb10` at `abe07c7` (`KIT_REF`), fetched by `scripts/prepare.sh` into the Hugging Face cache and read by both ranks over NFS |
 
 The image tag is `tensorfold-dsv41:exl3-tp2-<hash>` of the patches, the Dockerfile and the pins (`IMAGE` overrides it).
@@ -34,7 +35,9 @@ four-node lane. So the image builds the first branch to serve and takes those fo
 | rank 0's weight file `rank0of2-<hash>.bin` | `tf-dsv41-rank-cache $MODEL <dir> 0 2` | head, `<HF_CACHE>/tensorfold-dsv41/<rev>/rank-cache` | 98.9 GiB |
 | rank 1's weight file `rank1of2-<hash>.bin` | the same, `1 2`, from the NFS volume | worker, `WORKER_CACHE_DIR` | 98.9 GiB |
 | Engram's token map | `make_token_map.py` | head, `<...>/dsv41_token_map.json` (the worker reads it over NFS) | 0.9 MB |
-| Engram's tables | `hf download` of shards 47 and 48 of the base model | head (its cache); a copy in `WORKER_ENGRAM_DIR` | ~203 GB |
+| Engram's tables | `hf download` of shards 47 and 48 of the base model | head (`HF_CACHE`), the source of both packing and `ENGRAM_PACKED=0`; when packed, a full copy is not needed on the worker | ~203 GB |
+| packed Engram shards `engram-l1-r0of2.bin`, `engram-l14-r0of2.bin` | `tf-dsv41-engram-pack pack <release> <out> --rank 0 --world 2 --layers 1,14` (`zig/patches/0083` reads them) | head, `HEAD_ENGRAM_DIR` (default `~/.cache/dsv41-tensorfold/engram-<rev>-r0`) | ~94 GiB |
+| packed Engram shards `engram-l1-r1of2.bin`, `engram-l14-r1of2.bin` | the same, `--rank 1 --world 2`, on the worker from the NFS volume | worker, `WORKER_ENGRAM_DIR` (default `.../engram-<rev>-r1`) | ~94 GiB |
 | the four RoPE tables, the image routing bias | `make_rope.py`, `make_bias_vl.py` | in the kit folder | 4 x 136 MiB, 43 small tensors |
 
 ## Settings
@@ -55,7 +58,8 @@ How `scripts/config.sh` reaches the two commands (the flags and variables are th
 | `REPLAY_FLOOR` | `TF_DS_REPLAY_FLOOR` | `TF_DS_REPLAY_FLOOR` |
 | `MAX_TOKENS`, `THINKING`, `REASONING_EFFORT`, `TEMPERATURE`, `TOP_P`, `TOP_K`, `SERVED_NAME`, `HOST`, `PORT` | the same-named serve flags | |
 | `MASTER_ADDR`, `MASTER_PORT` | `TF_TP_MASTER`, `TF_TP_PORT`, `TF_TP_WORLD=2` | the positional arguments |
-| `HEAD_ENGRAM_DIR` | `TF_DS_ENGRAM=/engram` (the folder mounted there) | `--engram /engram` from `WORKER_ENGRAM_DIR` |
+| `ENGRAM_PACKED` (default 1) | `TF_DS_ENGRAM_PACKED=1` (with `TF_DS_ENGRAM=/engram`); `0` reads the safetensors tables | `--engram /engram` from `WORKER_ENGRAM_DIR`, `TF_DS_ENGRAM_PACKED` (or `--engram-packed`) |
+| `HEAD_ENGRAM_DIR` | `TF_DS_ENGRAM=/engram` (the folder mounted there; packed default `~/.cache/dsv41-tensorfold/engram-<rev>-r0`, or empty with `ENGRAM_PACKED=0`: the HF snapshot) | `--engram /engram` from `WORKER_ENGRAM_DIR` |
 | `API_KEY` | `--api-key-file` (the key file mounted read-only) | |
 | `MIN_AVAIL_GIB`, `MEMGUARD_GIB` | none: `start.sh` and `scripts/memguard.sh` read `MemAvailable` on each Spark | |
 
@@ -73,7 +77,10 @@ Served and measured on one pair of Sparks ([measurements](measurements.md)). Sti
 - image input and `tools/validate.py` on this pair;
 - the speed figures are one pair's, medians of one or two repetitions;
 - the engine's prefill phases (compute, exchange, Engram) were not profiled: most of the prefill math runs recorded Triton
-  and EXL3 kernels from the kit, so a prefill change beyond configuration needs the kit's kernels recaptured.
+  and EXL3 kernels from the kit, so a prefill change beyond configuration needs the kit's kernels recaptured;
+- the packed Engram reader (`zig/patches/0083`, `ENGRAM_PACKED=1`) is covered by local Zig host tests (header/span checks,
+  pool/O_DIRECT/AIO row reads, rank-span validation and packed fingerprint layout) but has not been run on the pair yet;
+  run `tools/exact.py` before/after switching and A/B prefill/decode with `ENGRAM_PACKED=1` vs `0`.
 
 Before the first serve, `DRY_RUN=1 ./start.sh` shows both commands. If rank 1 exits at start, `docker logs` there says
 which input it could not read.
