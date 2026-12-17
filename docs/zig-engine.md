@@ -80,7 +80,10 @@ Served and measured on one pair of Sparks ([measurements](measurements.md)). Sti
   and EXL3 kernels from the kit, so a prefill change beyond configuration needs the kit's kernels recaptured;
 - the packed Engram reader (`zig/patches/0083`, `ENGRAM_PACKED=1`) is covered by local Zig host tests (header/span checks,
   pool/O_DIRECT/AIO row reads, rank-span validation and packed fingerprint layout) but has not been run on the pair yet;
-  run `tools/exact.py` before/after switching and A/B prefill/decode with `ENGRAM_PACKED=1` vs `0`.
+  run `tools/exact.py` before/after switching and A/B prefill/decode with `ENGRAM_PACKED=1` vs `0`;
+- the ds41-fast Engram dedup and strided indexer split (`zig/patches/0084`) are covered by host tests and were
+  verified bit-identical on the pair (FP8-off `exact.py` 31/31 identical to the old image, and 31/31 identical
+  with `TF_DS_IDX_SPLIT=1`; targeted repeated-prompt dedup identical with dedup on vs off); see CHANGELOG 12-17.
 
 Before the first serve, `DRY_RUN=1 ./start.sh` shows both commands. If rank 1 exits at start, `docker logs` there says
 which input it could not read.

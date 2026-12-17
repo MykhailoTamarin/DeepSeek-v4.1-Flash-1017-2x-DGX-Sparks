@@ -39,6 +39,8 @@
       * an actual launch on two Sparks, plus `tools/validate.py`, `tools/toolcheck.py` and `tools/needle.py` against the
         running server, and sparkDash (https://github.com/MiaAI-Lab/sparkDash) for speed
       * if behavior changed, the measured numbers with the new settings, stating which configuration they came from
+      * `zig build test` on the applied patch series: it must pass 100% (0 failures); include the test count
+        (see CONTRIBUTING.md)
 
     If you changed a patch, confirm drafted replies still equal plain ones: the same request with DRAFTS=0 and a fixed
     "seed" (or temperature 0) must give the same reply. Say whether the patch keeps the same bits as before.
@@ -61,6 +63,7 @@
 - [ ] I have read the README and `scripts/config.sh` and kept my changes consistent with them.
 - [ ] My pull request has a sound title and description (not something vague like `Update README.md`).
 - [ ] My change is reproducible and verified (script syntax check, `DRY_RUN=1 ./start.sh`, `scripts/prepare.sh`, a launch, or a re-measurement).
+- [ ] The full host test suite passes 100% (`zig build test` on the applied patch series, 0 failures) — see `CONTRIBUTING.md`.
 - [ ] A patch change keeps drafted replies equal to plain ones, and I said how I checked it (and whether its bits change).
 - [ ] I updated the README and/or `scripts/config.sh` if a setting, default, or measured number changed.
 - [ ] If my change affects memory, I checked how much the head has left at the default 4 x 1,048,576-token setting.

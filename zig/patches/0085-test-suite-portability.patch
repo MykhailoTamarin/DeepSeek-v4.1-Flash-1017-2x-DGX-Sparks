@@ -1,0 +1,130 @@
+diff --git a/zig/src/core/spill/fsio.zig b/zig/src/core/spill/fsio.zig
+index 498996e..06da52c 100644
+--- a/zig/src/core/spill/fsio.zig
++++ b/zig/src/core/spill/fsio.zig
+@@ -527,7 +527,19 @@ const Script = struct {
+             .short => |k| @min(k, buf.len),
+             .pass => buf.len,
+         };
+-        const n = c.pwrite(fd, buf.ptr, want, @intCast(off));
++        var n = c.pwrite(fd, buf.ptr, want, @intCast(off));
++        if (n < 0 and c.errno(n) == .INVAL) {
++            // O_DIRECT rejects the off-grid short length: retry the same short write through a
++            // buffered descriptor of the file so the hook can simulate a partial write.
++            var pb: [64]u8 = undefined;
++            if (std.fmt.bufPrintSentinel(&pb, "/proc/self/fd/{d}", .{fd}, 0)) |z| {
++                const bfd = std.c.open(z, .{ .ACCMODE = .WRONLY, .CLOEXEC = true });
++                if (bfd >= 0) {
++                    defer _ = std.c.close(bfd);
++                    n = std.c.pwrite(bfd, buf.ptr, want, @intCast(off));
++                }
++            } else |_| {}
++        }
+         if (n < 0) return mapErrno(c.errno(n));
+         return @intCast(n);
+     }
+diff --git a/zig/src/core/spill/store_test.zig b/zig/src/core/spill/store_test.zig
+index 57ece3a..e240f48 100644
+--- a/zig/src/core/spill/store_test.zig
++++ b/zig/src/core/spill/store_test.zig
+@@ -55,6 +55,19 @@ const Opts = struct {
+ 
+ const Ev = struct { ev: fsio.Event, name: [96]u8, len: usize };
+ 
++/// A test short write: O_DIRECT rejects lengths off its alignment (EINVAL); retry the same short write
++/// through a buffered descriptor of the file so the hook can simulate a partial write on any file system.
++fn testPwrite(fd: c.fd_t, buf: []const u8, want: usize, off: u64) isize {
++    const n = c.pwrite(fd, buf.ptr, want, @intCast(off));
++    if (n >= 0 or c.errno(n) != .INVAL) return n;
++    var pb: [64]u8 = undefined;
++    const z = std.fmt.bufPrintSentinel(&pb, "/proc/self/fd/{d}", .{fd}, 0) catch return n;
++    const bfd = std.c.open(z, .{ .ACCMODE = .WRONLY, .CLOEXEC = true });
++    if (bfd < 0) return n;
++    defer _ = std.c.close(bfd);
++    return std.c.pwrite(bfd, buf.ptr, want, @intCast(off));
++}
++
+ /// The test's side of the hooks: event log, an action at a step, a crash point, a pwrite script, a disk-free value.
+ const Hk = struct {
+     mutex: std.Io.Mutex = .init,
+@@ -111,7 +124,7 @@ const Hk = struct {
+             if (k.flip) return error.Interrupted;
+             if (off % fsio.alignment == 0 and want > 1000) want = 1000;
+         }
+-        const n = c.pwrite(fd, buf.ptr, want, @intCast(off));
++        const n = testPwrite(fd, buf, want, off);
+         if (n < 0) return error.Io;
+         return @intCast(n);
+     }
+@@ -1667,7 +1680,6 @@ fn chmodAt(dirfd: c.fd_t, name: []const u8, mode: c.mode_t) !void {
+ /// Recovery deletes only damage: a point it cannot read for another reason (here: its ids, or one of its blocks,
+ /// unreadable) keeps every file, and so does every block; the next open recovers it whole.
+ fn checkRecoverTransient(gpa: Allocator) !void {
+-    if (c.geteuid() == 0) return; // (permissions do not stop root)
+     const h = try H.init(gpa, .{ .tag = "transient" });
+     defer h.deinit();
+     const ia = try idsOf(gpa, 2 * block_tokens + 3, 2500);
+@@ -1682,16 +1694,39 @@ fn checkRecoverTransient(gpa: Allocator) !void {
+     const files = countFiles(gpa, h.s.blocks_fd, false) + countFiles(gpa, h.s.points_fd, false);
+     var nb: [96]u8 = undefined;
+     const b0 = (h.s.points.get(kb) orelse return CheckFailed).blocks[0].name;
+-    try chmodAt(h.s.points_fd, pointFile(&nb, ka, ".ids"), 0);
+-    try chmodAt(h.s.blocks_fd, blockFile(&nb, b0), 0);
++    var idb: [128]u8 = undefined;
++    const ids_name = try std.fmt.bufPrintSentinel(&idb, "{s}", .{pointFile(&nb, ka, ".ids")}, 0);
++    var bb: [128]u8 = undefined;
++    const blk_name = try std.fmt.bufPrintSentinel(&bb, "{s}", .{blockFile(&nb, b0)}, 0);
++    // Replace the two names by self-referential symlinks (ELOOP -> a transient read error; chmod 0 does not
++    // stop root), keeping their bytes to restore them after the first reopen.
++    const ids_bytes = try fsio.readSmall(gpa, h.s.points_fd, ids_name, 1 << 30);
++    defer gpa.free(ids_bytes);
++    const blk_bytes = try fsio.readSmall(gpa, h.s.blocks_fd, blk_name, 1 << 30);
++    defer gpa.free(blk_bytes);
++    fsio.unlinkAt(h.s.points_fd, ids_name);
++    fsio.unlinkAt(h.s.blocks_fd, blk_name);
++    if (c.symlinkat(ids_name, h.s.points_fd, ids_name) != 0) return error.Unexpected;
++    if (c.symlinkat(blk_name, h.s.blocks_fd, blk_name) != 0) return error.Unexpected;
+     try h.reopen();
+     const ct = h.s.counts();
+     const deferred = !h.s.points.contains(ka) and !h.s.points.contains(kb) and h.s.points.contains(kc);
+     const kept = countFiles(gpa, h.s.blocks_fd, false) + countFiles(gpa, h.s.points_fd, false);
+-    chmodAt(h.s.points_fd, pointFile(&nb, ka, ".ids"), 0o600) catch {}; // (gone if recovery deleted them)
+-    chmodAt(h.s.blocks_fd, blockFile(&nb, b0), 0o600) catch {};
++    fsio.unlinkAt(h.s.points_fd, ids_name);
++    fsio.unlinkAt(h.s.blocks_fd, blk_name);
++    if (h.s.points.contains(ka) or h.s.points.contains(kb)) {
++        // recovery deleted them: leave the test's check to fail, nothing to restore
++    } else {
++        var hooks: fsio.Hooks = .{ .no_direct = true };
++        var w = fsio.Writer.init(&hooks, false);
++        const ids_parts = [_][]const u8{ids_bytes};
++        const blk_parts = [_][]const u8{blk_bytes};
++        _ = try w.put(h.s.points_fd, ids_name, .{ .parts = &ids_parts });
++        _ = try w.put(h.s.blocks_fd, blk_name, .{ .parts = &blk_parts });
++    }
+     try ensure(deferred and ct.recover_deferred == 2 and ct.recovered_dropped == 0, @src());
+     try ensure(kept == files, @src());
++    if (!deferred) return; // (already reported)
+     try h.reopen();
+     try ensure(h.s.points.contains(ka) and h.s.points.contains(kb) and h.s.points.contains(kc), @src());
+     const got = (try restore(h, kb)) orelse return CheckFailed;
+diff --git a/zig/src/families/dsv41/lanes.zig b/zig/src/families/dsv41/lanes.zig
+index e8ee6a3..b660d5b 100644
+--- a/zig/src/families/dsv41/lanes.zig
++++ b/zig/src/families/dsv41/lanes.zig
+@@ -2740,12 +2740,13 @@ test "TF_DS_KV_SHARD lanes: a round's windows reach the follower with part and g
+         try pr.fol.checkWin(x.slot, x.base, x.end, @intCast(x.part), x.gen);
+         if (k == 0) old_x = x;
+     }
+-    // a 24-block request fits neither part: x moves with every row the round wrote (whole blocks: 3, not 2)
++    // a 24-block request fits neither part: x moves with every row the round wrote, rounded up to the
++    // shard grid's 2,048-row blocks (2*c+3 rows -> 5 blocks = 10,240 rows, not 2 blocks)
+     var sw = testStream("w", null);
+     const pw = try ln.placeParts(&pr.kv, &sw, 24 * c, 2, 24 * c);
+     try testPut(&ln, &sw, 2, 24 * c, pw);
+     try std.testing.expectEqual(@as(usize, 1), pr.dev0.copies.items.len);
+-    try std.testing.expectEqual(@as(usize, 3 * c), pr.dev0.copies.items[0][2]);
++    try std.testing.expectEqual(@min(std.mem.alignForward(usize, 2 * c + 3, parts.chunk_rows), 14 * c), pr.dev0.copies.items[0][2]);
+     try std.testing.expectEqualSlices([3]usize, pr.dev0.copies.items, pr.dev1.copies.items);
+     try pr.same();
+     // the follower refuses a round naming x's old extent, and takes the next one at the new generation

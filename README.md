@@ -27,23 +27,21 @@ Measured on one pair of **headless** Sparks (neither runs a desktop or GUI) serv
 (`Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw` @ `8aa45ea4`), with both GPUs capped at 2,200 MHz,
 the configuration in [`.env.example`](.env.example) at the time of these runs: `CONTEXT=1048576`, `POOL=3276800`,
 `DISPLAY_KV_MIB=2032`, `PARALLEL=4`, `MAX_TOKENS=65536`, spill 64 GiB, FP8 MoE and dense projections on,
-`ENGRAM_AIO=0`, T25/T26/T27 off. Up to 4 streams, drafts on, real prose and code prompts, sparkDash's cells (5 reps each,
-measured through the API from another machine):
+`TF_DS_ENGRAM_DEDUP=1`, `TF_DS_IDX_SPLIT=1`, `ENGRAM_AIO=0`, T25/T26/T27 off. Up to 4 streams, drafts on, real prose
+and code prompts, sparkDash's cells (5 reps each, measured through the API from another machine):
 
 | Decode, tok/s (aggregate, per stream, TTFT) | 1 stream | 2 streams | 3 streams | 4 streams |
 | --- | --- | --- | --- | --- |
-| Prose, temperature 0, thinking off, top_k 20 | 69.6 (TTFT 146 ms) | 86.0 total, 45.5 each (TTFT 253 ms) | 108.9 total, 38.2 each (TTFT 337 ms) | 138.9 total, 38.0 each (TTFT 403 ms) |
-| Prose, temperature 0.7, thinking on, top_k 20 | 66.4 (TTFT 217 ms) | 80.0 total, 43.4 each (TTFT 364 ms) | 96.2 total, 35.4 each (TTFT 477 ms) | 107.6 total, 30.4 each (TTFT 578 ms) |
-| Code, temperature 0, thinking off, top_k 20 | 118.1 (TTFT 292 ms) | 148.2 total, 78.6 each (TTFT 342 ms) | 153.8 total, 57.5 each (TTFT 411 ms) | 140.8 total, 43.3 each (TTFT 510 ms) |
-| Code, temperature 0.7, thinking on, top_k 20 | 63.3 (TTFT 278 ms) | 87.3 total, 47.3 each (TTFT 442 ms) | 104.0 total, 39.9 each (TTFT 539 ms) | 116.0 total, 33.5 each (TTFT 672 ms) |
+| Prose, temperature 0, thinking off, top_k 20 | 68.4 (TTFT 139 ms) | 85.4 total, 45.5 each (TTFT 309 ms) | 115.4 total, 41.3 each (TTFT 352 ms) | 127.5 total, 35.0 each (TTFT 440 ms) |
+| Prose, temperature 0.7, thinking on, top_k 20 | 67.0 (TTFT 216 ms) | 80.9 total, 44.1 each (TTFT 359 ms) | 94.5 total, 34.8 each (TTFT 465 ms) | 107.9 total, 30.5 each (TTFT 569 ms) |
+| Code, temperature 0, thinking off, top_k 20 | 118.8 (TTFT 213 ms) | 142.8 total, 77.6 each (TTFT 311 ms) | 154.4 total, 57.8 each (TTFT 410 ms) | 141.2 total, 43.6 each (TTFT 516 ms) |
+| Code, temperature 0.7, thinking on, top_k 20 | 62.3 (TTFT 274 ms) | 86.1 total, 46.0 each (TTFT 408 ms) | 102.3 total, 39.3 each (TTFT 568 ms) | 111.4 total, 31.9 each (TTFT 669 ms) |
 
-| Prefill, prompt tokens | 1K | 2K | 4K | 8K | 16K | 32K | 64K | 128K | 256K |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| tok/s | 3,263.3 | 3,082.9 | 3,055.0 | 3,102.3 | 3,083.4 | 3,106.6 | 3,046.6 | 2,800.4 | 2,713.7 |
-| TTFT | 508 ms | 859 ms | 1.54 s | 2.83 s | 5.51 s | 10.74 s | 21.71 s | 47.00 s | 96.80 s |
-| Prompt tokens counted | 1,042 | 2,068 | 4,118 | 8,210 | 16,403 | 32,790 | 65,560 | 131,094 | 262,164 |
-
-The 1K prefill result is low confidence.
+| Prefill, prompt tokens | 4K | 8K | 16K | 32K | 64K | 128K | 256K |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| tok/s | 3,094.6 | 3,143.2 | 3,175.9 | 3,192.5 | 3,157.2 | 2,987.7 | 2,789.7 |
+| TTFT | 1.52 s | 2.81 s | 5.36 s | 10.46 s | 20.96 s | 44.07 s | 94.17 s |
+| Prompt tokens counted | 4,116 | 8,212 | 16,402 | 32,789 | 65,556 | 131,093 | 262,166 |
 
 ### Engine patches
 
@@ -54,7 +52,10 @@ numbers, its gates and its rollback switch are in the [CHANGELOG](CHANGELOG.md);
 against the bf16 path on their first calls. Ladder checkpoints (`0074`) make a cancelled long prefill resume from
 its last 64K rung. `0082-exl3-v3-plain-f16` (with `zig/patches-inputs/0003`) loads the 1214 EXL3 v3 pack's plain
 F16/BF16 linears (compressor, indexer, sliced Engram `wkv`) and its renamed Markov-head tensors; old EXL3 packs
-take the unchanged path.
+take the unchanged path. `0084-ds41-prefill-ports` adds exact 4-gram Engram row dedup (`TF_DS_ENGRAM_DEDUP`)
+and a balanced strided indexer row split in the existing `TF_DS_IDX_SPLIT` path; both are bit-identical and
+pinned on in `.env.example`. Every code or patch change must pass the host test suite 100% before merge —
+see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Requirements
 
@@ -155,6 +156,7 @@ decode (`live`, the default; `zig/patches/README.md`, `0065`).
 
 ## Documentation
 
+- [Contributing](CONTRIBUTING.md): the test gate (tests must pass 100% on every code change)
 - [Requirements](docs/requirements.md): hardware, link, ssh, disk, NFS and what gets downloaded
 - [How `start.sh` and `prepare.sh` work](docs/how-it-works.md)
 - [Configuration](docs/configuration.md): every setting, and the log settings

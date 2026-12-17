@@ -1,5 +1,36 @@
 # Changelog
 
+## 2026-12-17 — ds41-fast Engram dedup and strided indexer split (`0084-ds41-prefill-ports`)
+
+- **Engine patch `zig/patches/0084-ds41-prefill-ports.patch`** (applies cleanly after `0083`; 71 patches in the series with `0085`):
+  - **Exact 4-gram Engram row dedup** (`engram_dedup.zig`, `TF_DS_ENGRAM_DEDUP=0` disables; unset or `1`: auto
+    with ds41's thresholds, at least 32 rows saved and at least 5% saved): positions with the same padded 4-gram
+    tuple read/decode (and, when the projection path class is unchanged, project) one unique row; the TP2
+    exchange all-gathers only unique rows in place and the new `tf_ds_add2_bf16_gather_kernel` expands the exact
+    `bf16(g0+g1)` to every chunk row. Plain cuBLAS linears and path-class boundaries keep the full projection
+    call, so bits are unchanged. Works with `ENGRAM_PACKED=1` or `0`.
+  - **Strided balanced indexer row split** (`TF_DS_IDX_SPLIT`): when the chunk starts early enough for the causal
+    `vis` scan to vary across its rows (`n * 8 >= start`), whole row-block segments are assigned in balanced
+    outer/inner pairs to the two ranks instead of contiguous halves; long-context chunks keep the existing
+    contiguous-halves exchange. Selections are exchanged in place/unpacked and are bit-identical to the
+    replicated path. The existing gate and threshold are unchanged (`TF_DS_IDX_SPLIT=1` enables every eligible
+    chunk; unset = chunks ending at 65,536+ compressed keys; `0` off; both ranks must agree).
+  - Carries the four-line `decodeLaunches` test-call fix so `zig build test` compiles.
+- **Test-suite fix `zig/patches/0085-test-suite-portability.patch`** (test-only): the spill O_DIRECT short-write
+  hooks retry through a buffered descriptor instead of issuing an invalid unaligned O_DIRECT pwrite; the store
+  transient-recovery check uses self-referential symlinks (ELOOP) instead of `chmod 0` so it runs as root too; the
+  lanes KV-shard move expectation follows the shard grid's 2,048-row blocks. `zig build test`: **651/651 passed**.
+- **Enabled in `.env` / `.env.example`:** `TF_DS_ENGRAM_DEDUP=1` and `TF_DS_IDX_SPLIT=1` (both ranks).
+- **Contribution rule:** `CONTRIBUTING.md` (linked from README and the PR checklist) requires `zig build test` to pass
+  100% with zero failures on every code/patch change before push/merge.
+- **Tested on the pair (12-17, 1214 EXL3 v3, `PARALLEL=4`, production FP8 paths):** patch applies cleanly and the
+  image builds and boots on both ranks; smoke/validate/toolcheck/needle pass; FP8-off `exact.py` is 31/31
+  identical to the old image (and 31/31 identical with `TF_DS_IDX_SPLIT=1`); the targeted repeated-prompt dedup
+  check is bit-identical with dedup on vs off. Speed: dedup cold repeated prompt −3.7…−9.0 % prefill time;
+  `TF_DS_IDX_SPLIT=1` vs unset 32K/64K/128K −1.3/+1.6/+4.4 %. L2 eviction hints and expert-local N-major MoE
+  work order evaluated on the same development branch were not adopted (no measured gain on the pair; the
+  N-major order also changes FP8 MoE atomic order).
+
 ## 2026-12-16 — packed Engram shards (`develop-1214-engramm`, `ENGRAM_PACKED=1` default)
 
 - **Ported the `develop` Engram repack to this recipe**: `zig/Dockerfile` builds the host-only upstream

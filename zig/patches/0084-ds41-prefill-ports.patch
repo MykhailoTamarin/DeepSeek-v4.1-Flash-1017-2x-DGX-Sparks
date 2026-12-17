@@ -1,0 +1,857 @@
+diff --git a/zig/kernels/cuda/dsv41_ops.cu b/zig/kernels/cuda/dsv41_ops.cu
+index be76fe9..c808c6b 100644
+--- a/zig/kernels/cuda/dsv41_ops.cu
++++ b/zig/kernels/cuda/dsv41_ops.cu
+@@ -19,6 +19,21 @@ extern "C" __global__ void tf_ds_add2_bf16_kernel(const float* g0, const float*
+          i += uint64_t(gridDim.x) * blockDim.x) output[i] = __float2bfloat16_rn(__fadd_rn(g0[i], g1[i]));
+ }
+ 
++// The same sum for deduplicated Engram rows, expanded to every chunk row: output[r, j] = bf16(g0[idx[r], j] +
++// g1[idx[r], j]) (one fp32 add, rank order, the same bits as tf_ds_add2_bf16_kernel on each unique row). idx is the
++// chunk's row_to_unique map (int64 [rows]), g0/g1 are [unique, cols] fp32 and output [rows, cols] bf16.
++extern "C" __global__ void tf_ds_add2_bf16_gather_kernel(const float* g0, const float* g1,
++                                                         __nv_bfloat16* output, const long long* idx,
++                                                         int rows, int cols) {
++    const int r = blockIdx.x;
++    if (r >= rows) return;
++    const long long u = idx[r];
++    const float* a = g0 + u * (long long)cols;
++    const float* b = g1 + u * (long long)cols;
++    __nv_bfloat16* o = output + (long long)r * cols;
++    for (int i = threadIdx.x; i < cols; i += blockDim.x) o[i] = __float2bfloat16_rn(__fadd_rn(a[i], b[i]));
++}
++
+ // A profile's GPU clock (ns, %globaltimer) when the stream reaches it, appended with its tag: buf[0] the count (reset
+ // first when `reset`), then (clock, tag) pairs, at most `cap` (round phase timing; in a graph like any kernel).
+ extern "C" __global__ void tf_ds_clock_kernel(uint64_t* buf, uint32_t tag, uint32_t reset, uint32_t cap) {
+diff --git a/zig/src/families/dsv41/engram.zig b/zig/src/families/dsv41/engram.zig
+index 38565aa..c1686dc 100644
+--- a/zig/src/families/dsv41/engram.zig
++++ b/zig/src/families/dsv41/engram.zig
+@@ -112,20 +112,26 @@ pub const Hasher = struct {
+         return h.columnSpan(l, rank * n / world, (rank + 1) * n / world);
+     }
+ 
++    /// The padded n-gram tokens of position `pos` as `hashes` sees them (blocked at the start and across image
++    /// positions, where the compressed id is negative and every later shift becomes pad).
++    pub fn tokensAt(h: Hasher, ids: []const i32, pos: usize) [max_ngram]i64 {
++        var toks: [max_ngram]i64 = undefined;
++        var blocked = false;
++        for (0..h.ngram) |shift| {
++            const src: i64 = if (pos >= shift) comp(h, ids[pos - shift]) else comp(h, ids[0]);
++            blocked = blocked or pos < shift or src < 0;
++            toks[shift] = if (blocked) h.pad else src;
++        }
++        return toks;
++    }
++
+     /// `ids`: the whole sequence so far (negative at image positions, which no n-gram reaches across); `out`:
+     /// [n][layers][cols] row ids, each offset into its layer's table.
+     pub fn hashes(h: Hasher, ids: []const i32, start: usize, n: usize, out: []i64) void {
+         const nc = h.cols();
+         for (0..n) |r| {
+             const pos = start + r;
+-            var toks: [max_ngram]i64 = undefined;
+-            var blocked = false;
+-            for (0..h.ngram) |shift| {
+-                // numpy: src = comp[clip(pos - shift - lo, 0)], blocked |= pos < shift or src < 0 (cumulative)
+-                const src: i64 = if (pos >= shift) comp(h, ids[pos - shift]) else comp(h, ids[0]);
+-                blocked = blocked or pos < shift or src < 0;
+-                toks[shift] = if (blocked) h.pad else src;
+-            }
++            const toks = h.tokensAt(ids, pos);
+             for (0..h.layers) |l| {
+                 var rolling: i64 = toks[0] *% h.mult[l][0];
+                 for (1..h.ngram) |i| {
+diff --git a/zig/src/families/dsv41/engram_dedup.zig b/zig/src/families/dsv41/engram_dedup.zig
+new file mode 100644
+index 0000000..173c763
+--- /dev/null
++++ b/zig/src/families/dsv41/engram_dedup.zig
+@@ -0,0 +1,276 @@
++//! Exact Engram row dedup for a prompt chunk (ported from ds41-fast's
++//! ds41_engram_dedup_p24d.hpp): two positions whose 4-gram tuple (as engram.Hasher
++//! sees it, padded/blocked at the start and across image positions) is identical
++//! read the same table rows, decode to the same bf16 rows and project to the same
++//! Engram wkv row. Within a chunk the unique rows are read/decoded/projected once
++//! and the result is expanded back to every position, so the bytes are unchanged.
++//!
++//! Auto mode (TF_DS_ENGRAM_DEDUP unset or 1): active only when at least 32 rows
++//! are saved and at most 95% of rows stay unique (at least 5% saved), as ds41's
++//! EngramDedupConfig. TF_DS_ENGRAM_DEDUP=0 turns it off.
++const std = @import("std");
++const engram = @import("engram.zig");
++
++/// Chunk rows covered by a plan (model.chunk_rows = 4096).
++pub const max_rows = 4096;
++pub const min_saved_rows = 32;
++pub const max_unique_pct = 95;
++const table_cap = 2 * max_rows;
++const empty_u: u32 = std.math.maxInt(u32);
++
++const Slot = struct {
++    t0: i32 = 0,
++    t1: i32 = 0,
++    t2: i32 = 0,
++    t3: i32 = 0,
++    u: u32 = empty_u,
++};
++
++pub const Plan = struct {
++    n: usize = 0,
++    u: usize = 0,
++    active: bool = false,
++    /// Original chunk row of each unique row (first occurrences, ascending).
++    unique_src: [max_rows]u32 = undefined,
++    /// Compact unique index of each original chunk row.
++    row_to_unique: [max_rows]u32 = undefined,
++};
++
++/// TF_DS_ENGRAM_DEDUP: 0 turns it off; unset or any other value leaves auto on.
++pub fn enabled() bool {
++    const v = std.c.getenv("TF_DS_ENGRAM_DEDUP") orelse return true;
++    return !std.mem.eql(u8, std.mem.span(v), "0");
++}
++
++fn hashTuple(t: [4]i32) u64 {
++    var h: u64 = @as(u64, @as(u32, @bitCast(t[0]))) *% 0x9E3779B97F4A7C15;
++    h ^= @as(u64, @as(u32, @bitCast(t[1]))) *% 0xBF58476D1CE4E5B9;
++    h ^= @as(u64, @as(u32, @bitCast(t[2]))) *% 0x94D049BB133111EB;
++    h ^= @as(u64, @as(u32, @bitCast(t[3]))) *% 0x2545F4914F6CDD1D;
++    return h ^ (h >> 31);
++}
++
++/// Build the dedup plan of chunk [start, start + n) from `seq` (the sequence ids
++/// through the chunk's end) and the Engram hasher. `enabled_` false or a chunk
++/// outside the thresholds yields an inactive identity plan.
++pub fn build(h: engram.Hasher, seq: []const i32, start: usize, n: usize, enabled_: bool, out: *Plan) void {
++    out.n = n;
++    out.u = n;
++    out.active = false;
++    if (n > max_rows or start + n > seq.len) {
++        for (0..@min(n, max_rows)) |r| {
++            out.unique_src[r] = @intCast(r);
++            out.row_to_unique[r] = @intCast(r);
++        }
++        return;
++    }
++    if (!enabled_ or n <= 16) {
++        for (0..n) |r| {
++            out.unique_src[r] = @intCast(r);
++            out.row_to_unique[r] = @intCast(r);
++        }
++        return;
++    }
++    var table: [table_cap]Slot = undefined;
++    for (&table) |*s| s.* = .{};
++    var u: usize = 0;
++    for (0..n) |r| {
++        const pos = start + r;
++        const raw = h.tokensAt(seq, pos);
++        const t: [4]i32 = .{ @intCast(raw[0]), @intCast(raw[1]), @intCast(raw[2]), @intCast(raw[3]) };
++        var idx: usize = @intCast(hashTuple(t) & (table_cap - 1));
++        while (true) {
++            const s = &table[idx];
++            if (s.u == empty_u) {
++                s.t0 = t[0];
++                s.t1 = t[1];
++                s.t2 = t[2];
++                s.t3 = t[3];
++                s.u = @intCast(u);
++                out.unique_src[u] = @intCast(r);
++                out.row_to_unique[r] = @intCast(u);
++                u += 1;
++                break;
++            }
++            if (s.t0 == t[0] and s.t1 == t[1] and s.t2 == t[2] and s.t3 == t[3]) {
++                out.row_to_unique[r] = s.u;
++                break;
++            }
++            idx = (idx + 1) & (table_cap - 1);
++        }
++    }
++    out.u = u;
++    const saved = n - u;
++    if (saved < min_saved_rows or u * 100 > n * max_unique_pct) {
++        for (0..n) |r| {
++            out.unique_src[r] = @intCast(r);
++            out.row_to_unique[r] = @intCast(r);
++        }
++        out.u = n;
++        return;
++    }
++    out.active = true;
++}
++
++/// Rows the reader fetches: unique rows when the plan is active, all n otherwise.
++pub fn fetchRows(plan: *const Plan, n: usize, k: usize) usize {
++    return (if (plan.active) plan.u else n) * k;
++}
++
++/// Fill `out` with the k table row ids of the rows to fetch for layer slot `j`:
++/// `hashes` is [n][layers][cols] as engram.Hasher.hashes writes it.
++pub fn fillIds(plan: *const Plan, hashes: []const i64, layers: usize, cols: usize, lo: usize, k: usize, j: usize, out: []i64) void {
++    const rows = if (plan.active) plan.u else plan.n;
++    for (0..rows) |u| {
++        const r: usize = if (plan.active) plan.unique_src[u] else u;
++        for (0..k) |q| out[u * k + q] = hashes[(r * layers + j) * cols + lo + q];
++    }
++}
++
++/// Expand decoded rows [u, k * row_w] in place to [n, k * row_w] using row_to_unique.
++/// Descending order never overwrites a compact row still needed by a later row.
++pub fn expandDecoded(plan: *const Plan, rows: []u16, k: usize, row_w: usize) void {
++    if (!plan.active) return;
++    const pos_len = k * row_w;
++    var r = plan.n;
++    while (r > 0) {
++        r -= 1;
++        const u = plan.row_to_unique[r];
++        if (u != r) @memcpy(rows[r * pos_len ..][0..pos_len], rows[u * pos_len ..][0..pos_len]);
++    }
++}
++
++/// Compact full decoded rows [n, k * row_w] in place to the unique rows at the
++/// front [u, k * row_w] (ascending: every source is at or after its destination
++/// and before the next source, so no source is overwritten before it is copied).
++pub fn compactDecoded(plan: *const Plan, rows: []u16, k: usize, row_w: usize) void {
++    if (!plan.active) return;
++    const pos_len = k * row_w;
++    for (0..plan.u) |u| {
++        const src = plan.unique_src[u];
++        if (src != u) @memcpy(rows[u * pos_len ..][0..pos_len], rows[src * pos_len ..][0..pos_len]);
++    }
++}
++
++// -- tests -----------------------------------------------------------------------------------------------------------
++
++const expect = std.testing.expect;
++const expectEqual = std.testing.expectEqual;
++
++var toy_map: [256]i32 = undefined;
++
++fn toyHasher() !engram.Hasher {
++    var why: @import("config.zig").Why = .{};
++    var c = try @import("config.zig").parse(std.testing.allocator, @import("config.zig").test_config, &why);
++    c.engram_vocab = 100;
++    c.engram_heads = 2;
++    c.engram_pad = 0;
++    for (&toy_map, 0..) |*x, i| x.* = @intCast(i);
++    return engram.Hasher.init(c, &toy_map, .{ .{ 3, 5, 7, 9 }, .{ 11, 13, 15, 17 } });
++}
++
++test "repeated 4-grams merge, thresholds keep the identity plan" {
++    const h = try toyHasher();
++    // 8-token pattern repeated 16 times: 128 rows, the 4-grams repeat; >= 32 saved and >= 5%.
++    var seq: [128]i32 = undefined;
++    for (&seq, 0..) |*x, i| x.* = @intCast((i % 8) + 1);
++    var plan: Plan = undefined;
++    build(h, &seq, 0, seq.len, true, &plan);
++    try expect(plan.active);
++    try expect(plan.n == 128);
++    try expect(plan.u < 128);
++    try expect(128 - plan.u >= min_saved_rows);
++    try expect(plan.u * 100 <= 128 * max_unique_pct);
++    // unique_src are ascending first occurrences and row_to_unique maps to them.
++    for (0..plan.u) |u| {
++        if (u > 0) try expect(plan.unique_src[u] > plan.unique_src[u - 1]);
++        try expectEqual(@as(u32, @intCast(u)), plan.row_to_unique[plan.unique_src[u]]);
++    }
++    // every pair merged by the plan has identical hashes across every column/layer.
++    const cols = h.cols();
++    var hs: [128 * engram.max_layers * engram.max_cols]i64 = undefined;
++    h.hashes(&seq, 0, 128, hs[0 .. 128 * h.layers * cols]);
++    for (0..128) |r| {
++        const u = plan.row_to_unique[r];
++        const src = plan.unique_src[u];
++        for (0..h.layers) |l| for (0..cols) |q| try expectEqual(hs[(src * h.layers + l) * cols + q], hs[(r * h.layers + l) * cols + q]);
++    }
++    // small chunk or too few duplicates: identity plan, inactive.
++    build(h, &seq, 0, 16, true, &plan);
++    try expect(!plan.active and plan.u == 16);
++    var seq2: [128]i32 = undefined;
++    for (&seq2, 0..) |*x, i| x.* = @intCast(i + 1);
++    build(h, &seq2, 0, seq2.len, true, &plan);
++    try expect(!plan.active and plan.u == 128);
++    // switch off
++    build(h, &seq, 0, seq.len, false, &plan);
++    try expect(!plan.active);
++}
++
++test "an image position blocks the n-grams as the hasher does" {
++    const h = try toyHasher();
++    // two repeated 16-token runs with an image position in one: the tuple differs.
++    var seq: [96]i32 = undefined;
++    for (&seq, 0..) |*x, i| x.* = @intCast((i % 8) + 1);
++    seq[40] = -1;
++    var plan: Plan = undefined;
++    build(h, &seq, 0, seq.len, true, &plan);
++    try expect(plan.active);
++    const cols = h.cols();
++    var hs: [96 * engram.max_layers * engram.max_cols]i64 = undefined;
++    h.hashes(&seq, 0, 96, hs[0 .. 96 * h.layers * cols]);
++    for (0..96) |r| {
++        const u = plan.row_to_unique[r];
++        const src = plan.unique_src[u];
++        for (0..h.layers) |l| for (0..cols) |q| try expectEqual(hs[(src * h.layers + l) * cols + q], hs[(r * h.layers + l) * cols + q]);
++    }
++    // rows at/after the image position do not merge with the corresponding rows before it.
++    try expect(plan.row_to_unique[40] != plan.row_to_unique[40 - 8] or plan.unique_src[plan.row_to_unique[40]] >= 40);
++}
++
++test "in-place expansion and compaction round-trip decoded rows" {
++    const h = try toyHasher();
++    var seq: [128]i32 = undefined;
++    for (&seq, 0..) |*x, i| x.* = @intCast((i % 8) + 1);
++    var plan: Plan = undefined;
++    build(h, &seq, 0, seq.len, true, &plan);
++    try expect(plan.active);
++    const k = 3;
++    const row_w = 8;
++    const pos_len = k * row_w;
++    var full: [128 * pos_len]u16 = undefined;
++    for (0..128) |r| {
++        const u = plan.row_to_unique[r];
++        for (0..pos_len) |j| full[r * pos_len + j] = @intCast((u * 37 + j * 13 + 1) % 65535);
++    }
++    var compact: [128 * pos_len]u16 = undefined;
++    @memcpy(compact[0..full.len], &full);
++    compactDecoded(&plan, &compact, k, row_w);
++    for (0..plan.u) |u| {
++        const src = plan.unique_src[u];
++        try expect(std.mem.eql(u16, compact[u * pos_len ..][0..pos_len], full[src * pos_len ..][0..pos_len]));
++    }
++    var expanded: [128 * pos_len]u16 = undefined;
++    @memcpy(expanded[0..full.len], compact[0..full.len]);
++    expandDecoded(&plan, &expanded, k, row_w);
++    try expect(std.mem.eql(u16, &expanded, &full));
++}
++
++test "fillIds fetches only unique rows' ids" {
++    const h = try toyHasher();
++    var seq: [128]i32 = undefined;
++    for (&seq, 0..) |*x, i| x.* = @intCast((i % 8) + 1);
++    var plan: Plan = undefined;
++    build(h, &seq, 0, seq.len, true, &plan);
++    const cols = h.cols();
++    var hs: [128 * engram.max_layers * engram.max_cols]i64 = undefined;
++    h.hashes(&seq, 0, 128, hs[0 .. 128 * h.layers * cols]);
++    const k = 2;
++    var ids: [128 * k]i64 = undefined;
++    fillIds(&plan, hs[0 .. 128 * h.layers * cols], h.layers, cols, 1, k, 0, &ids);
++    try expectEqual(fetchRows(&plan, 128, k), plan.u * k);
++    for (0..plan.u) |u| {
++        const r = plan.unique_src[u];
++        for (0..k) |q| try expectEqual(hs[(r * h.layers + 0) * cols + 1 + q], ids[u * k + q]);
++    }
++}
+diff --git a/zig/src/families/dsv41/engram_lead.zig b/zig/src/families/dsv41/engram_lead.zig
+index e816eb2..11c8c08 100644
+--- a/zig/src/families/dsv41/engram_lead.zig
++++ b/zig/src/families/dsv41/engram_lead.zig
+@@ -4,6 +4,7 @@ const Config = @import("config.zig").Config;
+ const engram = @import("engram.zig");
+ const engram_io = @import("engram_io.zig");
+ const engram_aio = @import("engram_aio.zig");
++const engram_dedup = @import("engram_dedup.zig");
+ const prompt = @import("prompt.zig");
+ const EngramHost = prompt.EngramHost;
+ 
+@@ -92,14 +93,15 @@ fn read1(eh: *EngramHost, c: *const Config, seq: []const i32, start: usize, n: u
+     const ring = eh.lead_ring[j] orelse return error.NoEngramRing;
+     const cols = eh.hasher.cols();
+     const k = eh.hi - eh.lo;
+-    const m = n * k;
+     const hs = eh.lead_hashes[j][0 .. n * eh.hasher.layers * cols];
+     eh.hasher.hashes(seq, start, n, hs);
+-    for (0..n) |r| {
+-        for (0..k) |q| eh.ahead_flat[j][r * k + q] = hs[(r * eh.hasher.layers + j) * cols + eh.lo + q];
+-    }
++    var plan: prompt.EngramDedupPlan = undefined;
++    prompt.engramDedupPlan(eh.hasher, seq, start, n, &plan);
++    engram_dedup.fillIds(&plan, hs, eh.hasher.layers, cols, eh.lo, k, j, eh.ahead_flat[j]);
++    const m = engram_dedup.fetchRows(&plan, n, k);
+     try prompt.aioGather(ring, t, eh.ahead_flat[j][0..m], eh.ahead_w[j][0 .. m * t.row_w], eh.ahead_s[j][0 .. m * t.row_s]);
+     engram.decodeRows(eh.ahead_w[j][0 .. m * t.row_w], eh.ahead_s[j][0 .. m * t.row_s], eh.ahead_rows[j][0 .. m * t.row_w], m, t.row_w, t.row_s, 8);
++    engram_dedup.expandDecoded(&plan, eh.ahead_rows[j], k, t.row_w);
+     eh.lead_ready[j] = true;
+ }
+ 
+@@ -246,6 +248,42 @@ test "TF_DS_ENGRAM_LEAD: each layer's rows of the next chunk are read while this
+     try std.testing.expectEqual(@as(u64, 8), eh.lead_late);
+ }
+ 
++test "TF_DS_ENGRAM_DEDUP: repeated 4-grams read once and expand to every position, the bytes unchanged" {
++    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
++    const gpa = std.testing.allocator;
++    const io = std.testing.io;
++    var arena = std.heap.ArenaAllocator.init(gpa);
++    defer arena.deinit();
++    const a = arena.allocator();
++    var why: @import("config.zig").Why = .{};
++    var c = try @import("config.zig").parse(a, @import("config.zig").test_config, &why);
++    c.engram_vocab = 10;
++    c.engram_heads = 1;
++    c.engram_pad = 0;
++    var map: [40]i32 = undefined;
++    for (&map, 0..) |*x, i| x.* = @intCast((i * 7 + 3) % 31);
++    const hasher = engram.Hasher.init(c, &map, .{ .{ 3, 5, 7, 9 }, .{ 11, 13, 15, 17 } });
++    var tmp = std.testing.tmpDir(.{ .iterate = true });
++    defer tmp.cleanup();
++    try tmp.dir.writeFile(io, .{ .sub_path = "engram.safetensors", .data = try leadToyFile(a, .{ 41, 71 }) });
++    const dir = try std.fs.path.join(a, &.{ ".zig-cache", "tmp", &tmp.sub_path });
++    var tables = try engram_io.Tables.open(gpa, io, dir);
++    defer tables.close();
++    const pool = try engram_io.Pool.init(gpa, io, 2);
++    defer pool.deinit(gpa);
++    const cap = 64;
++    var eh = try EngramHost.init(a, &c, hasher, &tables, pool, 1, 2, cap);
++    const tabs = [2]engram_io.Table{ tables.layers.get(1).?, tables.layers.get(14).? };
++    // 8-token pattern repeated 8 times: plenty of identical 4-gram tuples (saved >= 32, unique <= 95%).
++    var seq: [cap]i32 = undefined;
++    for (&seq, 0..) |*x, i| x.* = @intCast((i % 8) + 1);
++    for (0..2) |l| {
++        const got = try prompt.engramRows(&eh, l, tabs[l], &seq, 0, cap);
++        const want = try leadWant(a, &eh, tabs[l], l, &seq, 0, cap);
++        try std.testing.expectEqualSlices(u16, want, got[0 .. cap * (eh.hi - eh.lo) * 32]);
++    }
++}
++
+ test "an Engram read this rank could not make ends the pair at the layer, on every path" {
+     if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+     const gpa = std.testing.allocator;
+diff --git a/zig/src/families/dsv41/exl3_experts.zig b/zig/src/families/dsv41/exl3_experts.zig
+index c226752..646f82e 100644
+--- a/zig/src/families/dsv41/exl3_experts.zig
++++ b/zig/src/families/dsv41/exl3_experts.zig
+@@ -521,19 +521,19 @@ test "a TP2 DeepSeek-V4.1 rank's decode scratch and windows" {
+ test "a decode window under the scratch's rows, up to the kernel's member list" {
+     const ex: weights.Experts = .{ .trellis = 0, .gate_ptr = 0, .up_ptr = 0, .down_ptr = 0, .gate_k2 = 0, .up_k2 = 0, .down_k2 = 0, .suh_g = 0, .suh_u = 0, .svh_g = 0, .svh_u = 0, .suh_d = 0, .svh_d = 0, .count = 385, .dims = 5120, .width = 1152, .down_k = 1152, .down_n = 5120, .k2_gu = .{ 6, 10 }, .k2_d = .{ 6, 10 } };
+     var sc: DecodeScratch = .{ .rows = 100, .slots = 7, .xg = 0, .xu = 0, .xd = 0, .z = 0, .y = 0, .cnt_gu = 0, .cnt_d = 0, .epoch = 0, .ready = 0, .ready_cnt = 0, .ids = 0, .count = 0, .members = 0 };
+-    for ([_]usize{ 0, 100, 101, 128 }) |r| try std.testing.expectError(error.NotADecodeWindow, decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, r, 10));
++    for ([_]usize{ 0, 100, 101, 128 }) |r| try std.testing.expectError(error.NotADecodeWindow, decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, r, 10, null));
+     for ([_]usize{ 1, 63, 64, 99 }) |r| {
+-        const ls = try decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, r, 10);
++        const ls = try decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, r, 10, null);
+         // a place's member tiles: gate / up's z holds 2 * splits * tiles, down's tiles
+         try std.testing.expectEqual(@as(u32, @intCast(2 * 4 * ((r + 15) / 16))), ls[1].cfg.grid.z);
+         try std.testing.expectEqual(@as(u32, @intCast((r + 15) / 16)), ls[2].cfg.grid.z);
+     }
+     // 127 rows: eight member tiles, the most the scratch of 128 rows serves
+     sc.rows = 128;
+-    const wide = try decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, 127, 10);
++    const wide = try decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, 127, 10, null);
+     try std.testing.expectEqual(@as(u32, 64), wide[1].cfg.grid.z);
+     try std.testing.expectEqual(@as(u32, 8), wide[2].cfg.grid.z);
+-    try std.testing.expectError(error.NotADecodeWindow, decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, 128, 10));
++    try std.testing.expectError(error.NotADecodeWindow, decodeLaunches(ex, sc, 0, 5120, 0, 0, 0, 128, 10, null));
+     // the kernel takes no more than 128 member rows whatever the scratch holds
+     sc.rows = 200;
+     try std.testing.expect(!isWindow(sc, 129));
+diff --git a/zig/src/families/dsv41/ops.zig b/zig/src/families/dsv41/ops.zig
+index 6fbef16..333ccf1 100644
+--- a/zig/src/families/dsv41/ops.zig
++++ b/zig/src/families/dsv41/ops.zig
+@@ -42,6 +42,7 @@ pub const Ops = struct {
+     to_f32: cuda.Function,
+     f16_to_f32: cuda.Function,
+     add2_bf16: cuda.Function,
++    add2_bf16_gather: cuda.Function,
+     topk_i64: cuda.Function,
+     topk_indices: cuda.Function,
+     scatter: cuda.Function,
+@@ -78,6 +79,7 @@ pub const Ops = struct {
+             .to_f32 = try pw.function("tf_bf16_to_f32_kernel"),
+             .f16_to_f32 = try fm.function("tf_ds_f16_to_f32_kernel"),
+             .add2_bf16 = try fm.function("tf_ds_add2_bf16_kernel"),
++            .add2_bf16_gather = try fm.function("tf_ds_add2_bf16_gather_kernel"),
+             .topk_i64 = try fm.function("tf_ds_topk_i64_kernel"),
+             .topk_indices = try fm.function("tf_ds_topk_indices_kernel"),
+             .scatter = try fm.function("tf_ds_scatter_rows_kernel"),
+@@ -142,6 +144,20 @@ pub const Ops = struct {
+         try go(o.add2_bf16, s, blocks(count, 256), 256, &a);
+     }
+ 
++    /// Comm.sum of two ranks' fp32 partials, rounded to bf16 and expanded by row map: out[r, j] = bf16(g0[idx[r], j] +
++    /// g1[idx[r], j]) (one fp32 add, rank order; the same bits as add2Bf16 on each unique row). idx int64 [rows].
++    pub fn add2Bf16Gather(o: *const Ops, s: cuda.Stream, g0: u64, g1: u64, out: u64, idx: u64, rows: usize, cols: usize) !void {
++        if (rows == 0 or cols == 0) return;
++        var a: cuda.Args = .{};
++        a.add(g0);
++        a.add(g1);
++        a.add(out);
++        a.add(idx);
++        a.add(@as(c_int, @intCast(rows)));
++        a.add(@as(c_int, @intCast(cols)));
++        try cuda.launch.launch(o.add2_bf16_gather, .{ .grid = .{ .x = @intCast(rows) }, .block = .{ .x = 256 } }, s, &a);
++    }
++
+     /// keys.topk(k, sorted=False).values of unique int64 keys [rows, n] (row stride ks) into top [rows, k], the set in no
+     /// particular order (_topk_finish sorts the indices).
+     pub fn topkI64(o: *const Ops, s: cuda.Stream, keys: u64, ks: usize, rows: usize, n: usize, k: usize, top: u64) !void {
+diff --git a/zig/src/families/dsv41/prompt.zig b/zig/src/families/dsv41/prompt.zig
+index 83f8cb9..0573ac5 100644
+--- a/zig/src/families/dsv41/prompt.zig
++++ b/zig/src/families/dsv41/prompt.zig
+@@ -28,6 +28,13 @@ const cublas = @import("cublas.zig");
+ const comm = @import("comm.zig");
+ const engram = @import("engram.zig");
+ const engram_io = @import("engram_io.zig");
++const engram_dedup = @import("engram_dedup.zig");
++
++/// TF_DS_ENGRAM_DEDUP: exact 4-gram Engram row dedup (engram_dedup.zig).
++pub const EngramDedupPlan = engram_dedup.Plan;
++pub fn engramDedupPlan(h: engram.Hasher, seq: []const i32, start: usize, n: usize, out: *EngramDedupPlan) void {
++    engram_dedup.build(h, seq, start, n, engram_dedup.enabled(), out);
++}
+ const engram_aio = @import("engram_aio.zig");
+ const exact = @import("exact.zig");
+ const tri_index = @import("tri_index.zig");
+@@ -1346,6 +1353,47 @@ fn visBlock(e: *const Engine, ch: *const Chunk, r0: usize, m: usize) !u64 {
+     return ch.vis_blk;
+ }
+ 
++/// A rank's contiguous row segment of the indexer's row-block split. The segments are whole row blocks strided across
++/// the ranks (rank r takes segments s with s % world == r), so each rank gets rows from across the chunk and the
++/// causal vis scan is balanced, as ds41-fast's strided encoder indexer does.
++pub const IdxSeg = struct { r0: usize, rows: usize };
++pub const idx_split_segs = 16;
++
++/// Which rank owns segment `s`: for two ranks, each group of four consecutive segments gives rank 0 the outer pair
++/// (4k, 4k+3) and rank 1 the inner pair (4k+1, 4k+2), so both ranks' mean row position matches and the causal vis
++/// scan is balanced.
++fn idxSegRank(s: usize, world: usize) usize {
++    if (world == 2) {
++        const g = s % 4;
++        return if (g == 0 or g == 3) 0 else 1;
++    }
++    return s % world;
++}
++
++/// Fill `out` with rank `rank`'s segments of `n` rows in row blocks of `rb` across `world` ranks; returns their count.
++pub fn idxSplitSegments(n: usize, rb: usize, world: usize, rank: usize, out: []IdxSeg) usize {
++    if (rb == 0 or world == 0 or rank >= world) return 0;
++    const nb = (n + rb - 1) / rb;
++    const segs = @min(nb, idx_split_segs);
++    const seg_blocks = (nb + segs - 1) / segs;
++    var count: usize = 0;
++    var s: usize = 0;
++    while (s < segs) : (s += 1) {
++        const b0 = s * seg_blocks;
++        if (b0 >= nb) break;
++        const b1 = @min(nb, b0 + seg_blocks);
++        if (idxSegRank(s, world) != rank) continue;
++        const r0 = b0 * rb;
++        const r1 = @min(n, b1 * rb);
++        if (r1 > r0) {
++            if (count >= out.len) return count;
++            out[count] = .{ .r0 = r0, .rows = r1 - r0 };
++            count += 1;
++        }
++    }
++    return count;
++}
++
+ /// The indexer of a layer with index queries (switch "prompt_keys", layers before the candidate source): the
+ /// queries (idx_wq_b of q's latent, RoPE, fp4_qd's bytes), the heads' weights (x.float() @ idx_proj.t() through cuBLAS,
+ /// to bf16, times idx_dim ** -0.5 * idx_heads ** -0.5), each row's int64 keys of the kv source's index keys and the
+@@ -1392,58 +1440,111 @@ fn indexer(e: *const Engine, ch: *Chunk, cs: *const Caches, sh: *Shared, li: usi
+     const pooled = !keyed and nbk > c.candidate_blocks;
+     if (pooled and (ch.pool == 0 or nbk > ch.pool_ms)) return error.ChunkTooLong;
+     const pk = @min(c.candidate_blocks, nbk);
+-    // TP2 (idx_split): the prompt_keys layers' row blocks split between the ranks at a block boundary, rank 0 the
+-    // first blocks (rows [0, h0)), rank 1 the rest (rows [h0, n)), the boundary the one that evens their rows most.
+-    // Every block keeps the replicated loop's rows, offsets and launches, so each row's selection has the same bits;
+-    // the gather below gives both ranks every row's.
++    // TP2 (idx_split): the prompt_keys layers' row blocks split between the ranks. When the chunk starts early
++    // enough for the causal vis scan to vary across its rows (n * 8 >= start), the blocks go into strided balanced
++    // segments (outer/inner pairs); otherwise vis is nearly constant across the chunk and the ranks take contiguous
++    // halves. Every block keeps the replicated loop's rows, offsets and launches, so each row's selection has the
++    // same bits; the exchange below gives both ranks every row's.
+     const nb = (n + rb - 1) / rb;
++    const strided = n * 8 >= ch.start;
++    var segs: [idx_split_segs]IdxSeg = undefined;
++    var my_n: usize = 0;
+     var h0: usize = n;
+-    for (1..@max(nb, 1)) |s| {
+-        if (@max(s * rb, n - s * rb) < @max(h0, n - h0)) h0 = s * rb;
++    var big: usize = 0;
++    if (strided) {
++        my_n = idxSplitSegments(n, rb, e.world, e.comm.rank, &segs);
++        for (0..e.world) |r| {
++            var tmp: [idx_split_segs]IdxSeg = undefined;
++            const cnt = idxSplitSegments(n, rb, e.world, r, &tmp);
++            var total: usize = 0;
++            for (tmp[0..cnt]) |sg| total += sg.rows;
++            if (total > big) big = total;
++        }
++    } else {
++        for (1..@max(nb, 1)) |s| {
++            if (@max(s * rb, n - s * rb) < @max(h0, n - h0)) h0 = s * rb;
++        }
++        big = @max(h0, n - h0);
+     }
+-    const big = @max(h0, n - h0); // the larger part's rows: the gather's rows a rank
+     const ke = @min(ch.cap * ch.max_comp, key_elems);
+     const split = idx_split and n_comp_end >= idx_split_min_comp and keyed and e.two == null and e.world == 2 and e.comm.world == 2 and nb >= 2 and 2 * big * kk <= ke;
+-    const mine: [2]usize = if (!split) .{ 0, n } else if (e.comm.rank == 0) .{ 0, h0 } else .{ h0, n };
+-    var r0: usize = mine[0];
+-    while (r0 < mine[1]) : (r0 += rb) {
+-        // the block's rows: iq[r0:r1] and wts[r0:r1] as views (their offsets the served pointers'), vis[r0:r1] at a
+-        // 16-byte-aligned address (visBlock), its selection into cidx[r0:r1]
+-        const m = @min(n, r0 + rb) - r0;
+-        const q = ch.iq4 + r0 * ih * id * 2;
+-        const wb = ch.iw + r0 * ih * 2;
+-        const vr = try visBlock(e, ch, r0, m);
+-        const out = ch.cidx + r0 * kk * 8;
+-        if (keyed) {
+-            try tri_index.indexScore(e.t, q, k, wb, vr, n_comp_end, ch.keys, null, true, ch.tmax, false, m, ih, id);
+-            try tri_index.topkSelectPruned(e.t, ch.keys, n_comp_end, ch.tmax, kk, vr, out, ch.pbufs, torch_topk, m, n_comp_end);
+-        } else {
+-            try tri_index.indexScore(e.t, q, k, wb, vr, n_comp_end, ch.score, null, false, null, false, m, ih, id);
+-            const mrows = ch.pool + r0 * ch.pool_ms;
+-            if (pooled and li == c.candidate_source) {
+-                try e.ops.blockMax(e.s, ch.score, n_comp_end, n_comp_end, cb, vr, ch.bmax, nbk, m);
+-                try e.ops.topkIndices(e.s, ch.bmax, nbk, m, nbk, pk, ch.every, ch.pidx);
+-                try e.ops.poolPick(e.s, ch.bmax, nbk, nbk, ch.pidx, pk, mrows, ch.pool_ms, 0, m);
+-            } else if (pooled and c.candidate_source < li) {
+-                if (!sh.pool) return error.NoCandidatePool;
+-                try e.ops.applyPool(e.s, ch.score, n_comp_end, n_comp_end, cb, mrows, ch.pool_ms, m);
++    var single: [1]IdxSeg = undefined;
++    var ranges: []const IdxSeg = undefined;
++    if (!split) {
++        single[0] = .{ .r0 = 0, .rows = n };
++        ranges = single[0..];
++    } else if (strided) {
++        ranges = segs[0..my_n];
++    } else {
++        single[0] = if (e.comm.rank == 0) .{ .r0 = 0, .rows = h0 } else .{ .r0 = h0, .rows = n - h0 };
++        ranges = single[0..];
++    }
++    for (ranges) |sg| {
++        var r0: usize = sg.r0;
++        const end = sg.r0 + sg.rows;
++        while (r0 < end) : (r0 += rb) {
++            // the block's rows: iq[r0:r1] and wts[r0:r1] as views (their offsets the served pointers'), vis[r0:r1] at a
++            // 16-byte-aligned address (visBlock), its selection into cidx[r0:r1]
++            const m = @min(end, r0 + rb) - r0;
++            const q = ch.iq4 + r0 * ih * id * 2;
++            const wb = ch.iw + r0 * ih * 2;
++            const vr = try visBlock(e, ch, r0, m);
++            const out = ch.cidx + r0 * kk * 8;
++            if (keyed) {
++                try tri_index.indexScore(e.t, q, k, wb, vr, n_comp_end, ch.keys, null, true, ch.tmax, false, m, ih, id);
++                try tri_index.topkSelectPruned(e.t, ch.keys, n_comp_end, ch.tmax, kk, vr, out, ch.pbufs, torch_topk, m, n_comp_end);
++            } else {
++                try tri_index.indexScore(e.t, q, k, wb, vr, n_comp_end, ch.score, null, false, null, false, m, ih, id);
++                const mrows = ch.pool + r0 * ch.pool_ms;
++                if (pooled and li == c.candidate_source) {
++                    try e.ops.blockMax(e.s, ch.score, n_comp_end, n_comp_end, cb, vr, ch.bmax, nbk, m);
++                    try e.ops.topkIndices(e.s, ch.bmax, nbk, m, nbk, pk, ch.every, ch.pidx);
++                    try e.ops.poolPick(e.s, ch.bmax, nbk, nbk, ch.pidx, pk, mrows, ch.pool_ms, 0, m);
++                } else if (pooled and c.candidate_source < li) {
++                    if (!sh.pool) return error.NoCandidatePool;
++                    try e.ops.applyPool(e.s, ch.score, n_comp_end, n_comp_end, cb, mrows, ch.pool_ms, m);
++                }
++                try e.ops.topkIndices(e.s, ch.score, n_comp_end, m, n_comp_end, kk, vr, out);
+             }
+-            try e.ops.topkIndices(e.s, ch.score, n_comp_end, m, n_comp_end, kk, vr, out);
+         }
+     }
+     if (split) {
+-        // `big` rows a rank into keys [2, big, kk] (free now: the blocks' launches before it on the stream are done
+-        // with it): rank 0 the rows [0, big) (its own [0, h0) first), rank 1 the rows [n - big, n) (its own [h0, n)
+-        // last); the rest of each part is the other rank's rows, dropped. Each rank then copies the other's rows into
+-        // cidx: int64 ids moved, no arithmetic.
+-        std.debug.assert(0 < h0 and h0 < n and big <= n);
+-        const row = kk * 8;
+-        const send = if (e.comm.rank == 0) ch.cidx else ch.cidx + (n - big) * row;
+-        try e.comm.allGather(send, ch.keys, big * kk, .i64, e.s);
+-        if (e.comm.rank == 0) {
+-            try e.ops.copyRows(e.s, ch.keys + (big + h0 + big - n) * row, row, ch.cidx + h0 * row, row, row, n - h0);
++        if (strided) {
++            // Each rank packs its segments (in row order) into its slot of keys [world, big, kk], all-gathers in
++            // place, then unpacks the other ranks' segments into cidx. Own segments stay where they were computed.
++            var off: usize = 0;
++            for (segs[0..my_n]) |sg| {
++                const bytes = sg.rows * kk * 8;
++                const dst = ch.keys + (@as(usize, e.comm.rank) * big + off) * kk * 8;
++                try e.ops.copyRows(e.s, ch.cidx + sg.r0 * kk * 8, bytes, dst, bytes, bytes, 1);
++                off += sg.rows;
++            }
++            try e.comm.allGatherInPlace(ch.keys, big * kk * 8, e.s);
++            for (0..e.comm.world) |r| {
++                if (r == e.comm.rank) continue;
++                var tmp: [idx_split_segs]IdxSeg = undefined;
++                const cnt = idxSplitSegments(n, rb, e.world, r, &tmp);
++                var roff: usize = 0;
++                for (tmp[0..cnt]) |sg| {
++                    const bytes = sg.rows * kk * 8;
++                    const srcp = ch.keys + (r * big + roff) * kk * 8;
++                    try e.ops.copyRows(e.s, srcp, bytes, ch.cidx + sg.r0 * kk * 8, bytes, bytes, 1);
++                    roff += sg.rows;
++                }
++            }
+         } else {
+-            try e.ops.copyRows(e.s, ch.keys, row, ch.cidx, row, row, h0);
++            // Contiguous halves: `big` rows a rank into keys [2, big, kk] (free now: the blocks' launches before it
++            // on the stream are done with it); rank 0 the rows [0, big) (its own [0, h0) first), rank 1 the rows
++            // [n - big, n) (its own [h0, n) last); each rank then copies the other's rows into cidx.
++            std.debug.assert(0 < h0 and h0 < n and big <= n);
++            const row = kk * 8;
++            const send = if (e.comm.rank == 0) ch.cidx else ch.cidx + (n - big) * row;
++            try e.comm.allGather(send, ch.keys, big * kk, .i64, e.s);
++            if (e.comm.rank == 0) {
++                try e.ops.copyRows(e.s, ch.keys + (big + h0 + big - n) * row, row, ch.cidx + h0 * row, row, row, n - h0);
++            } else {
++                try e.ops.copyRows(e.s, ch.keys, row, ch.cidx, row, row, h0);
++            }
+         }
+     }
+     if (pooled and li == c.candidate_source) sh.pool = true;
+@@ -1666,13 +1767,14 @@ fn engramAhead1(eh: *EngramHost, c: *const Config, seq: []const i32, start: usiz
+         eh.hasher.hashes(seq, start, n, eh.chunk_hashes[0 .. n * eh.hasher.layers * cols]);
+         eh.chunk_hashed = true;
+     }
+-    for (0..n) |r| {
+-        for (0..k) |q| eh.ahead_flat[j][r * k + q] = eh.chunk_hashes[(r * eh.hasher.layers + j) * cols + eh.lo + q];
+-    }
+-    const m = n * k;
++    var plan: EngramDedupPlan = undefined;
++    engramDedupPlan(eh.hasher, seq, start, n, &plan);
++    engram_dedup.fillIds(&plan, eh.chunk_hashes, eh.hasher.layers, cols, eh.lo, k, j, eh.ahead_flat[j]);
++    const m = engram_dedup.fetchRows(&plan, n, k);
+     // by AIO on the prompt's ring when it is open (the main thread reads by it only after joining this one)
+     if (eh.paio) |aio| try aioGather(aio, t, eh.ahead_flat[j][0..m], eh.ahead_w[j][0 .. m * t.row_w], eh.ahead_s[j][0 .. m * t.row_s]) else try eh.pool.gather(t, eh.ahead_flat[j][0..m], eh.ahead_w[j][0 .. m * t.row_w], eh.ahead_s[j][0 .. m * t.row_s]);
+     engram.decodeRows(eh.ahead_w[j][0 .. m * t.row_w], eh.ahead_s[j][0 .. m * t.row_s], eh.ahead_rows[j][0 .. m * t.row_w], m, t.row_w, t.row_s, 8);
++    engram_dedup.expandDecoded(&plan, eh.ahead_rows[j], k, t.row_w);
+     eh.ahead_ready[j] = true;
+ }
+ 
+@@ -1707,17 +1809,30 @@ pub fn engramRows(eh: *EngramHost, l: usize, t: engram_io.Table, seq: []const i3
+         return eh.ahead_rows[l];
+     }
+     eh.hasher.hashes(seq, start, n, eh.hashes[0 .. n * eh.hasher.layers * cols]);
+-    for (0..n) |r| {
+-        for (0..k) |j| eh.flat[r * k + j] = eh.hashes[(r * eh.hasher.layers + l) * cols + eh.lo + j];
+-    }
++    var plan: EngramDedupPlan = undefined;
++    engramDedupPlan(eh.hasher, seq, start, n, &plan);
++    engram_dedup.fillIds(&plan, eh.hashes, eh.hasher.layers, cols, eh.lo, k, l, eh.flat);
++    const mr = engram_dedup.fetchRows(&plan, n, k);
+     // (TF_DS_ENGRAM_LEAD: on this layer's ring, its reader joined; the other layer's may be reading on its own)
+     const ring = if (lead) eh.lead_ring[l] else eh.paio;
+-    const read = if (ring) |aio| aioGather(aio, t, eh.flat[0..m], eh.w[0 .. m * t.row_w], eh.s[0 .. m * t.row_s]) else eh.pool.gather(t, eh.flat[0..m], eh.w[0 .. m * t.row_w], eh.s[0 .. m * t.row_s]);
++    const read = if (ring) |aio| aioGather(aio, t, eh.flat[0..mr], eh.w[0 .. mr * t.row_w], eh.s[0 .. mr * t.row_s]) else eh.pool.gather(t, eh.flat[0..mr], eh.w[0 .. mr * t.row_w], eh.s[0 .. mr * t.row_s]);
+     read catch |err| return rankFault(err);
+-    engram.decodeRows(eh.w[0 .. m * t.row_w], eh.s[0 .. m * t.row_s], eh.rows[0 .. m * t.row_w], m, t.row_w, t.row_s, 8); // the rows on 8 threads
++    engram.decodeRows(eh.w[0 .. mr * t.row_w], eh.s[0 .. mr * t.row_s], eh.rows[0 .. mr * t.row_w], mr, t.row_w, t.row_s, 8); // the rows on 8 threads
++    engram_dedup.expandDecoded(&plan, eh.rows, k, t.row_w);
+     return eh.rows[0 .. m * t.row_w];
+ }
+ 
++/// The Engram projection can run on the unique rows when the EXL3 path class stays the same as the full chunk's (a
++/// plain cuBLAS linear or a path-class boundary keeps the full call so every row keeps its served bits).
++fn dedupProjectSafe(e: *const Engine, ew: weights.Linear, n: usize, u: usize) bool {
++    if (ew.plain != 0) return false;
++    const a = prompt_rows.denseOnGemm(n, e.gemm_rows);
++    const b = prompt_rows.denseOnGemm(u, e.gemm_rows);
++    if (a != b) return false;
++    if (!a and (@min(n, 8) != @min(u, 8) or n > 128 or u > 128)) return false;
++    return true;
++}
++
+ /// Layer li's Engram on the chunk (engram_apply, no image span), as _forward_k runs it before the attention mixes: a
+ /// pending MoE post into the streams first (hc_post), then the rows of each position's n-grams (hashed on the host from
+ /// `seq`, the whole sequence's ids so far; read from the tables; decoded to bf16 as Engram._decode does), their
+@@ -1742,15 +1857,48 @@ pub fn engramApply(e: *const Engine, ch: *Chunk, eh: *EngramHost, li: usize, seq
+     const rows = try engramRows(eh, l, t, seq, ch.start, n);
+     if (m * t.row_w != n * ew.k) return error.EngramShape;
+     if (prof) eh.p_rows += lap(e, eh, &tq);
+-    try upload(e, ch.eb, rows.ptr, m * t.row_w * 2);
++    // TF_DS_ENGRAM_DEDUP: unique rows of this chunk, the same on both ranks (built from the sequence ids); the
++    // projection/exchange move only the unique rows and add2Bf16Gather expands them to every position.
++    var plan: EngramDedupPlan = undefined;
++    engramDedupPlan(eh.hasher, seq, ch.start, n, &plan);
++    const dedup_exchange = plan.active and e.two == null and e.world == 2 and e.comm.world == 2 and ch.vis != 0 and ch.gpos != 0;
++    const project_unique = dedup_exchange and dedupProjectSafe(e, ew, n, plan.u);
++    if (project_unique) {
++        engram_dedup.compactDecoded(&plan, rows, k, t.row_w);
++        try upload(e, ch.eb, rows.ptr, plan.u * ew.k * 2);
++    } else {
++        try upload(e, ch.eb, rows.ptr, m * t.row_w * 2);
++    }
+     if (prof) eh.p_upload += lap(e, eh, &tq);
+-    try mm(e, ch, ew, ch.eb, ew.k, ch.ek, .fp32, ew.n);
++    if (project_unique) {
++        const slot = ch.ekg + @as(u64, e.comm.rank) * @as(u64, plan.u) * @as(u64, ew.n) * 4;
++        try mmRows(e, ch, plan.u, ew, ch.eb, ew.k, slot, .fp32, ew.n);
++    } else {
++        try mm(e, ch, ew, ch.eb, ew.k, ch.ek, .fp32, ew.n);
++    }
+     if (prof) eh.p_mm += lap(e, eh, &tq);
+     // 2D (model.py esum): this node's columns of its rank's projection; the quarters give both ranks' whole ones
+     const en = if (e.two) |two| two.engramWidth() else ew.n;
+     // 2D chunks past the rings: the pair's sum then the pairs' bf16 halves (Two.engramSum), the same bits
+     const psum = if (e.two) |two| two.rings == null or n >= 64 else false;
+-    if (psum) {
++    if (dedup_exchange) {
++        var idx_host: [engram_dedup.max_rows]i64 = undefined;
++        for (0..n) |r| idx_host[r] = @intCast(plan.row_to_unique[r]);
++        try upload(e, ch.vis, &idx_host, n * 8);
++        if (project_unique) {
++            try e.comm.allGatherInPlace(ch.ekg, plan.u * ew.n * 4, e.s);
++        } else {
++            var src_host: [engram_dedup.max_rows]i64 = undefined;
++            for (0..plan.u) |u| src_host[u] = @intCast(plan.unique_src[u]);
++            try upload(e, ch.gpos, &src_host, plan.u * 8);
++            try fill(e, ch.invalid, 0, 4);
++            const slot = ch.ekg + @as(u64, e.comm.rank) * @as(u64, plan.u) * @as(u64, ew.n) * 4;
++            try e.ops.gatherRows(e.s, ch.ek, n, ch.gpos, slot, ew.n * 4, plan.u, ch.invalid);
++            try e.comm.allGatherInPlace(ch.ekg, plan.u * ew.n * 4, e.s);
++        }
++        if (prof) eh.p_x += lap(e, eh, &tq);
++        try e.ops.add2Bf16Gather(e.s, ch.ekg, ch.ekg + @as(u64, plan.u) * @as(u64, ew.n) * 4, ch.kv, ch.vis, n, ew.n);
++    } else if (psum) {
+         try e.two.?.engramSum(e, ch.ek, ch.ekg, ch.kv, n);
+         if (prof) eh.p_x += lap(e, eh, &tq);
+     } else {
+@@ -2012,3 +2160,38 @@ test "display KV with the shard: each rank's owner planes go on the framebuffer
+     var bad: display.Sizer = .{};
+     try std.testing.expectError(error.BadShard, Caches.layout(&e, &bad, 1_048_576, 8, try shard.Shard.init(0, 2, 2_101_248, 48), .owner_last));
+ }
++
++test "the indexer's strided row split covers every row once, in whole blocks, and balances the causal scan" {
++    const n = 4096;
++    const rb = 256;
++    var cover: [4096]bool = @splat(false);
++    var rows_rank = [_]usize{ 0, 0 };
++    var vis_rank = [_]f64{ 0, 0 };
++    for (0..2) |rank| {
++        var segs: [idx_split_segs]IdxSeg = undefined;
++        const c = idxSplitSegments(n, rb, 2, rank, &segs);
++        try std.testing.expect(c >= 1 and c <= idx_split_segs / 2);
++        var prev_end: usize = 0;
++        for (segs[0..c]) |sg| {
++            try std.testing.expect(sg.r0 % rb == 0 and sg.rows > 0);
++            try std.testing.expect(sg.r0 >= prev_end);
++            prev_end = sg.r0 + sg.rows;
++            for (sg.r0..sg.r0 + sg.rows) |r| {
++                try std.testing.expect(!cover[r]);
++                cover[r] = true;
++                // vis grows linearly with the row: the causal scan's work a row.
++                vis_rank[rank] += @floatFromInt(r + 1);
++            }
++            rows_rank[rank] += sg.rows;
++        }
++    }
++    for (cover) |x| try std.testing.expect(x);
++    try std.testing.expectEqual(@as(usize, n), rows_rank[0] + rows_rank[1]);
++    // strided segments balance the vis-weighted work much better than contiguous halves would.
++    const ratio = @max(vis_rank[0], vis_rank[1]) / @min(vis_rank[0], vis_rank[1]);
++    try std.testing.expect(ratio < 1.1);
++    // a tiny chunk still splits at block granularity when it has at least two blocks.
++    var s1: [idx_split_segs]IdxSeg = undefined;
++    try std.testing.expectEqual(@as(usize, 1), idxSplitSegments(512, 256, 2, 0, &s1));
++    try std.testing.expectEqual(IdxSeg{ .r0 = 0, .rows = 256 }, s1[0]);
++}
