@@ -119,7 +119,7 @@ def stream_chat(c: Ctx, messages: list, max_tokens: int, start_gate=None) -> dic
         start_gate.wait()
     t0 = time.monotonic()
     first = last = None
-    usage = server = None
+    usage = server = speculative = None
     text, events, finish = [], 0, None
     try:
         with OPENER.open(req, timeout=c.timeout) as resp:
@@ -135,6 +135,8 @@ def stream_chat(c: Ctx, messages: list, max_tokens: int, start_gate=None) -> dic
                     usage = ev["usage"]
                 if ev.get("tensorfold"):
                     server = ev["tensorfold"]
+                if ev.get("speculative"):
+                    speculative = ev["speculative"]
                 for ch in ev.get("choices") or []:
                     delta = ch.get("delta") or {}
                     piece = delta.get("content") or ""
@@ -165,7 +167,10 @@ def stream_chat(c: Ctx, messages: list, max_tokens: int, start_gate=None) -> dic
          "t_first": first, "t_last": last, "text": "".join(text)}
     if server:
         r["server"] = server
-        r["draft"] = draft_figures(server)
+    if speculative:
+        r["speculative"] = speculative
+    if server or speculative:
+        r["draft"] = draft_figures({"server": server or {}, "speculative": speculative or {}})
     return r
 
 

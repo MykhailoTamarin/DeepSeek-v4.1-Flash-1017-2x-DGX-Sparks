@@ -181,6 +181,8 @@ class Client:
         finish = None
         error = None
         http_status = None
+        tensorfold = None
+        speculative = None
         try:
             with self.opener.open(req, timeout=timeout) as resp:
                 http_status = getattr(resp, "status", 200)
@@ -197,6 +199,10 @@ class Client:
                         continue
                     if ev.get("model"):
                         model = ev["model"]
+                    if isinstance(ev.get("tensorfold"), dict):
+                        tensorfold = ev["tensorfold"]
+                    if isinstance(ev.get("speculative"), dict):
+                        speculative = ev["speculative"]
                     usage = ev.get("usage")
                     if isinstance(usage, dict):
                         try:
@@ -298,6 +304,8 @@ class Client:
             "total_ms": round2(total_ms),
             "t0": t0, "t_first": t_first, "t_last": t_last,
             "model": model, "finish_reason": finish,
+            "tensorfold": tensorfold,
+            "speculative": speculative,
         }
 
     def _has_thinking_fields(self, body):
@@ -543,6 +551,17 @@ def run_decode_wave(client, model, prompt_type, concurrency, max_tokens, tempera
     error = None
     if len(failed) == concurrency:
         error = (failed[0] or {}).get("error") or "All streams failed"
+    drafted = sum((r.get("speculative") or {}).get("drafted", 0) for r in ok)
+    accepted = sum((r.get("speculative") or {}).get("accepted", 0) for r in ok)
+    rounds = sum((r.get("speculative") or {}).get("rounds", 0) for r in ok)
+    draft = {
+        "drafted": drafted,
+        "accepted": accepted,
+        "accepted_over_drafted": round(accepted / drafted, 4) if drafted > 0 else None,
+        "rounds": rounds,
+        "tokens_per_round": round(total_decode / rounds, 3) if rounds > 0 else None,
+        "streams_with_speculative": sum(1 for r in ok if r.get("speculative")),
+    }
     return {
         "concurrency": concurrency,
         "streams_ok": len(ok),
@@ -557,6 +576,7 @@ def run_decode_wave(client, model, prompt_type, concurrency, max_tokens, tempera
         "total_decode_tokens": total_decode,
         "total_completion_tokens": total_completion,
         "duration_ms": round2(wall_ms),
+        "draft": draft,
         "error": error,
         "streams": [
             {k: (round2(v) if isinstance(v, float) else v) for k, v in (r or {}).items()
@@ -587,7 +607,10 @@ def run_decode_suite(args, client, model, gate, thermal_log):
                 if wave["error"]:
                     print(f"  rep {rep} x{c}: FAIL {wave['error']}", flush=True)
                 else:
-                    print(f"  rep {rep} x{c}: agg={wave['aggregate_decode_tps']:.1f} each={wave['mean_decode_tps']:.1f} ttft={wave['mean_ttft_ms']:.0f}ms", flush=True)
+                    d = wave["draft"]
+                    acc = f" acc={d['accepted_over_drafted']:.2f}" if d["accepted_over_drafted"] is not None else ""
+                    tpr = f" tok/round={d['tokens_per_round']:.2f}" if d["tokens_per_round"] is not None else ""
+                    print(f"  rep {rep} x{c}: agg={wave['aggregate_decode_tps']:.1f} each={wave['mean_decode_tps']:.1f} ttft={wave['mean_ttft_ms']:.0f}ms{acc}{tpr}", flush=True)
         medians = {}
         for c in concurrencies:
             ws = [w for w in waves if w["concurrency"] == c and not w["error"]]
@@ -596,6 +619,8 @@ def run_decode_suite(args, client, model, gate, thermal_log):
                     "aggregate_decode_tps": round2(statistics.median([w["aggregate_decode_tps"] for w in ws])),
                     "mean_decode_tps": round2(statistics.median([w["mean_decode_tps"] for w in ws])),
                     "mean_ttft_ms": round2(statistics.median([w["mean_ttft_ms"] for w in ws])),
+                    "accepted_over_drafted": round(statistics.median([w["draft"]["accepted_over_drafted"] for w in ws if w["draft"]["accepted_over_drafted"] is not None]), 4) if any(w["draft"]["accepted_over_drafted"] is not None for w in ws) else None,
+                    "tokens_per_round": round(statistics.median([w["draft"]["tokens_per_round"] for w in ws if w["draft"]["tokens_per_round"] is not None]), 3) if any(w["draft"]["tokens_per_round"] is not None for w in ws) else None,
                     "reps_ok": len(ws),
                     "reps_requested": reps,
                 }
