@@ -86,32 +86,20 @@ index 0164796..f6bbe60 100644
      /// particular order (_topk_finish sorts the indices).
      pub fn topkI64(o: *const Ops, s: cuda.Stream, keys: u64, ks: usize, rows: usize, n: usize, k: usize, top: u64) !void {
 diff --git a/zig/src/families/dsv41/prompt.zig b/zig/src/families/dsv41/prompt.zig
-index b200939..c0b4400 100644
+index b200939..73281ad 100644
 --- a/zig/src/families/dsv41/prompt.zig
 +++ b/zig/src/families/dsv41/prompt.zig
-@@ -1867,6 +1867,11 @@ fn dedupProjectSafe(e: *const Engine, ew: weights.Linear, n: usize, u: usize) bo
-     return true;
- }
- 
-+fn envIsOne(name: [:0]const u8) bool {
-+    const v = std.c.getenv(name) orelse return false;
-+    return std.mem.eql(u8, std.mem.span(v), "1");
-+}
-+
- /// Layer li's Engram on the chunk (engram_apply, no image span), as _forward_k runs it before the attention mixes: a
- /// pending MoE post into the streams first (hc_post), then the rows of each position's n-grams (hashed on the host from
- /// `seq`, the whole sequence's ids so far; read from the tables; decoded to bf16 as Engram._decode does), their
-@@ -1897,6 +1902,9 @@ pub fn engramApply(e: *const Engine, ch: *Chunk, eh: *EngramHost, li: usize, seq
+@@ -1897,6 +1897,9 @@ pub fn engramApply(e: *const Engine, ch: *Chunk, eh: *EngramHost, li: usize, seq
      engramDedupPlan(eh.hasher, seq, ch.start, n, &plan);
      const dedup_exchange = plan.active and e.two == null and e.world == 2 and e.comm.world == 2 and ch.vis != 0 and ch.gpos != 0;
      const project_unique = dedup_exchange and dedupProjectSafe(e, ew, n, plan.u);
-+    // TF_DS_ENGRAM_BF16_EXCH=1: the projection is bf16 before widening; exchange bf16 (half the bytes), same sum bits.
++    // The projection is bf16 before widening; exchange bf16 (half the bytes) and sum in fp32, the same sum bits.
 +    const bf16_exch = !project_unique and e.two == null and e.world == 2 and e.comm.world == 2 and
-+        (ew.plain != 0 or ew.fp8 != 0) and envIsOne("TF_DS_ENGRAM_BF16_EXCH");
++        (ew.plain != 0 or ew.fp8 != 0);
      if (project_unique) {
          engram_dedup.compactDecoded(&plan, rows, k, t.row_w);
          try upload(e, ch.eb, rows.ptr, plan.u * ew.k * 2);
-@@ -1907,6 +1915,8 @@ pub fn engramApply(e: *const Engine, ch: *Chunk, eh: *EngramHost, li: usize, seq
+@@ -1907,6 +1910,8 @@ pub fn engramApply(e: *const Engine, ch: *Chunk, eh: *EngramHost, li: usize, seq
      if (project_unique) {
          const slot = ch.ekg + @as(u64, e.comm.rank) * @as(u64, plan.u) * @as(u64, ew.n) * 4;
          try mmRows(e, ch, plan.u, ew, ch.eb, ew.k, slot, .fp32, ew.n);
@@ -120,7 +108,7 @@ index b200939..c0b4400 100644
      } else {
          try mm(e, ch, ew, ch.eb, ew.k, ch.ek, .fp32, ew.n);
      }
-@@ -1921,6 +1931,14 @@ pub fn engramApply(e: *const Engine, ch: *Chunk, eh: *EngramHost, li: usize, seq
+@@ -1921,6 +1926,14 @@ pub fn engramApply(e: *const Engine, ch: *Chunk, eh: *EngramHost, li: usize, seq
          try upload(e, ch.vis, &idx_host, n * 8);
          if (project_unique) {
              try e.comm.allGatherInPlace(ch.ekg, plan.u * ew.n * 4, e.s);
@@ -135,7 +123,7 @@ index b200939..c0b4400 100644
          } else {
              var src_host: [engram_dedup.max_rows]i64 = undefined;
              for (0..plan.u) |u| src_host[u] = @intCast(plan.unique_src[u]);
-@@ -1931,10 +1949,19 @@ pub fn engramApply(e: *const Engine, ch: *Chunk, eh: *EngramHost, li: usize, seq
+@@ -1931,10 +1944,19 @@ pub fn engramApply(e: *const Engine, ch: *Chunk, eh: *EngramHost, li: usize, seq
              try e.comm.allGatherInPlace(ch.ekg, plan.u * ew.n * 4, e.s);
          }
          if (prof) eh.p_x += lap(e, eh, &tq);
