@@ -185,6 +185,15 @@ ENGRAM_AIO="${ENGRAM_AIO:-0}"
 # TF_DS_REPLAY_FLOOR=1 is the family's served setting: a last prompt chunk of 16 rows or fewer reads its window from the
 # replay cut, not from the previous request's keys. It goes to both ranks.
 REPLAY_FLOOR="${REPLAY_FLOOR:-1}"
+# zig/patches/0088 (port of TensorFold main #263 / 0114): Engram wkv FP8 and the native CUDA Engram gate.
+# ENGRAM_WKV_FP8=1 quantizes L{1,14}.engram.wkv's plain BF16 weights on upload to E4M3 + per-row FP32 scales and
+# runs the streaming decode (R<=16) / QMMA.16832 prefill (R>16) kernels (engram_fp8.cu). Lossy (cos ~0.9996 in the
+# source PR), opt-in: 0 (default) keeps the existing BF16 cuBLAS plain path. Engine TF_DS_ENGRAM_WKV_FP8, both ranks.
+ENGRAM_WKV_FP8="${ENGRAM_WKV_FP8:-${TF_DS_ENGRAM_WKV_FP8:-0}}"
+# CUDA_FUSE_DEC=1 (default): the Engram gate runs in the native CUDA kernel tf_ds_engram_gate instead of the kit's
+# Triton `_engram_gate`; 0 falls back to Triton. Bit-for-bit identical on the 1214 config (verified by the branch
+# test plan); engine TF_DS_CUDA_FUSE_DEC, both ranks.
+CUDA_FUSE_DEC="${CUDA_FUSE_DEC:-${TF_DS_CUDA_FUSE_DEC:-1}}"
 # zig/patches/0005 (issue #3; pull request #5 by Coinupbtc): milliseconds a long prompt pass gives, between two of its chunks, to decode
 # rounds for the streams already live (and to their cancels): TF_DS_PREFILL_INTERLEAVE_MS, read by rank 0 only. 0: the pass runs to
 # its end first, as before. 250 is what PR #5 and this recipe measured. Each such stop costs the long prompt about the time given.

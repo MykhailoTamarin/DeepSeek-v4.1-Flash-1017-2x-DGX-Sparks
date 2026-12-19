@@ -54,7 +54,13 @@ its last 64K rung. `0082-exl3-v3-plain-f16` (with `zig/patches-inputs/0003`) loa
 F16/BF16 linears (compressor, indexer, sliced Engram `wkv`) and its renamed Markov-head tensors; old EXL3 packs
 take the unchanged path. `0084-ds41-prefill-ports` adds exact 4-gram Engram row dedup (`TF_DS_ENGRAM_DEDUP`)
 and a balanced strided indexer row split in the existing `TF_DS_IDX_SPLIT` path; both are bit-identical and
-pinned on in `.env.example`. Every code or patch change must pass the host test suite 100% before merge —
+pinned on in `.env.example`. `0086` (port of PR #277) keeps offered tools in the rendered prompt on
+`tool_choice: none` so the session prefix cache stays warm; `0087` (port of PR #262's parser recovery plus a
+lane-host test fix) recovers DSML invokes after aborted orphan parameter openers; `0088` (port of PR #263)
+adds opt-in FP8 Engram `wkv` (`ENGRAM_WKV_FP8=0` default) and the native CUDA Engram gate
+(`CUDA_FUSE_DEC=1` default, Triton fallback), with the Spark build/test plan in
+[docs/prefill-decode-ports-test-plan.md](docs/prefill-decode-ports-test-plan.md) and the agent prompt in
+[AGENT.md](AGENT.md). Every code or patch change must pass the host test suite 100% before merge —
 see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Requirements
@@ -142,6 +148,7 @@ Settings come from the environment, `scripts/local.sh` or `.env`; every setting 
 | `DRAFTS` | 1 | the checkpoint's DSpark draft blocks (drafted replies equal plain ones) |
 | `MODEL_ID` | `Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw` | model selector; set `Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw` for the earlier 1017 EAQ v1 pack — see [Switching between the two supported models](#switching-between-the-two-supported-models) |
 | `ENGRAM_PACKED` | 1 | `1`: per-rank packed Engram row shards (~94 GiB a Spark, one read per row); `0`: the original safetensors tables — see [Engram packing](docs/engram-pack.md) |
+| `ENGRAM_WKV_FP8`, `CUDA_FUSE_DEC` | 0, 1 | `0088`: `ENGRAM_WKV_FP8=1` opts into FP8 Engram `wkv` (lossy, cos ~0.9996); `CUDA_FUSE_DEC=0` falls back from the native CUDA Engram gate to Triton |
 | `ABLIT` | 0 | `1` applies the Keys overlay ([abliterated mode](docs/abliterated.md)) |
 | `API_KEY` | 0 | `1` makes rank 0 require a key; the API is open on the network by default |
 | `HOST`, `PORT`, `SERVED_NAME` | 0.0.0.0, 8888, `DeepSeek-V4.1-Flash-1214` | |
@@ -165,6 +172,7 @@ decode (`live`, the default; `zig/patches/README.md`, `0065`).
 - [Spill v2 and KV sharding](docs/spill-and-kv-sharding.md) (ported, off by default) and [the port's settings](docs/PORT-RECIPE.md)
 - [Abliterated mode](docs/abliterated.md)
 - [Status and measurements](docs/measurements.md): what was checked, the official benchmarks and their history
+- [Prefill/decode backports](docs/prefill-decode-ports.md) (`0086`–`0088`), the [Spark test plan](docs/prefill-decode-ports-test-plan.md) and the [agent prompt](AGENT.md)
 - [The engine](docs/zig-engine.md), [systemd](docs/systemd.md), [Hermes Agent](docs/hermes-agent.md), [fork deploys](docs/FORK-DEPLOY.md)
 - [Engine patches](zig/patches/README.md), [CHANGELOG](CHANGELOG.md), [CREDITS](CREDITS.md)
 

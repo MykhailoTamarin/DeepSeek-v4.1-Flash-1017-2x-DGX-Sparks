@@ -1,0 +1,263 @@
+diff --git a/zig/src/core/lane_host.zig b/zig/src/core/lane_host.zig
+index 847d9ce..234409e 100644
+--- a/zig/src/core/lane_host.zig
++++ b/zig/src/core/lane_host.zig
+@@ -1919,7 +1919,7 @@ test "prefill interleave: inside a chunk's layer slices the host runs one round
+         fenced: bool = true,
+         fn park(ctx: *anyopaque, _: *lanes.Stream) void {
+             const w: *@This() = @ptrCast(@alignCast(ctx));
+-            if (w.parks < w.rounds.len) w.rounds[w.parks] = w.target.rounds;
++            if (w.parks < w.rounds.len) w.rounds[w.parks] = w.host.core.steps;
+             w.parks += 1;
+             w.mid_seen = w.mid_seen and w.host.midChunk();
+             w.fenced = w.fenced and !w.host.in_between;
+diff --git a/zig/src/server/tool_parse.zig b/zig/src/server/tool_parse.zig
+index f6d2ea5..a282e46 100644
+--- a/zig/src/server/tool_parse.zig
++++ b/zig/src/server/tool_parse.zig
+@@ -56,6 +56,89 @@ fn allSpace(s: []const u8) bool {
+     return strip(s).len == 0;
+ }
+ 
++/// A self-aborted orphan parameter opener like ``<｜DSML｜ parameter name<|/dev/null>`` (no ``="``).
++pub const Aborted = union(enum) { no, wait, skip: usize };
++
++/// Detects a self-aborted orphan parameter opener at `i` (the prefix without its trailing ``="``)
++/// so a subsequent valid parameter inside the same invoke can still be recovered cleanly.
++pub fn abortedParamEnd(text: []const u8, i: usize, param_open: []const u8) Aborted {
++    if (param_open.len < 3) return .no;
++    const prefix = param_open[0 .. param_open.len - 2]; // strips trailing ``="``
++    const rest = text[i..];
++    if (!std.mem.startsWith(u8, rest, prefix)) return .no;
++    if (std.mem.startsWith(u8, rest, param_open)) return .no; // valid opener handled normally
++    const after = prefix.len;
++    if (after >= rest.len) return .wait;
++    if (rest[after] == '=' or rest[after] == '"') return .no; // malformed key/flag stays rejected
++    const lim = @min(rest.len, after + 64);
++    for (rest[after..lim], after..) |c, off| {
++        if (c == '>') return .{ .skip = i + off + 1 };
++        if (c == '=' or c == '"' or c == '\n' or c == '\r') return .no;
++    }
++    return if (rest.len < after + 64) .wait else .no;
++}
++
++/// True when `body` holds an aborted orphan parameter opener (and no valid parameter uses it).
++fn hasAbortedParam(body: []const u8, param_open: []const u8) bool {
++    if (param_open.len < 3) return false;
++    const prefix = param_open[0 .. param_open.len - 2];
++    var p: usize = 0;
++    while (std.mem.indexOfPos(u8, body, p, prefix)) |i| {
++        switch (abortedParamEnd(body, i, param_open)) {
++            .skip => return true,
++            else => p = i + 1,
++        }
++    }
++    return false;
++}
++
++/// True when `s` is only spaces and aborted orphan parameter openers.
++fn onlySpaceOrAbortedParams(s: []const u8, param_open: []const u8) bool {
++    var i: usize = 0;
++    while (i < s.len) {
++        if (space(s[i])) {
++            i += 1;
++            continue;
++        }
++        switch (abortedParamEnd(s, i, param_open)) {
++            .skip => |next| i = next,
++            else => return false,
++        }
++    }
++    return true;
++}
++
++/// The next valid parameter opener or aborted orphan opener in ``t[from..limit]``, for the streaming parser.
++pub const NextParam = union(enum) { valid: usize, skipped: usize, none, wait };
++
++pub fn nextParamOrOrphan(t: []const u8, from: usize, limit: ?usize, param_open: []const u8) NextParam {
++    if (param_open.len < 3) return .none;
++    const prefix = param_open[0 .. param_open.len - 2];
++    const hay_end = @min(t.len, limit orelse t.len);
++    if (from > hay_end) return .none;
++    var p = from;
++    while (p < hay_end) {
++        const i = std.mem.indexOfPos(u8, t[0..hay_end], p, prefix) orelse {
++            if (limit == null) {
++                const tail = @max(from, hay_end -| (prefix.len - 1));
++                if (tail < hay_end and std.mem.startsWith(u8, prefix, t[tail..hay_end])) return .wait;
++            }
++            return .none;
++        };
++        if (i + param_open.len <= hay_end and std.mem.startsWith(u8, t[i..], param_open)) return .{ .valid = i };
++        if (limit == null and i + param_open.len > hay_end and std.mem.startsWith(u8, param_open, t[i..hay_end])) return .wait;
++        switch (abortedParamEnd(t[0..hay_end], i, param_open)) {
++            .skip => |next| return .{ .skipped = next },
++            .wait => {
++                if (limit == null) return .wait;
++                p = i + 1;
++            },
++            .no => p = i + 1,
++        }
++    }
++    return .none;
++}
++
+ /// (start, end, payload) of each tool-call block in order; a block inside an earlier one is part of it.
+ /// The text before the first DSML calls block: a ``<tool_call>`` inside one is an argument's text, not a call.
+ pub fn beforeDsml(text: []const u8) []const u8 {
+@@ -554,6 +637,8 @@ fn dsml41Calls(a: Allocator, block: []const u8, known: *const std.StringArrayHas
+             try arguments.put(a, body[ns..nq], v);
+         }
+         if (name.len == 0) continue;
++        // An invoke whose only parameter opener is an aborted orphan stays malformed (the parse drops it).
++        if (arguments.count() == 0 and hasAbortedParam(body, param41_open)) continue;
+         const offered = known.get(try std.ascii.allocLowerString(a, name));
+         if (max_calls) |m| if (calls.items.len >= m or offered == null or !tool_params.finite(.{ .object = arguments })) continue;
+         try calls.append(a, try openaiCall(a, offered orelse name, .{ .object = arguments }));
+@@ -600,7 +685,9 @@ fn dsmlCalls(a: Allocator, block: []const u8) Error![]Call {
+             }
+         }
+         try residue.appendSlice(a, body[kept..]);
+-        if (!allSpace(residue.items)) return error.Invalid;
++        if (!allSpace(residue.items)) {
++            if (arguments.count() == 0 or !onlySpaceOrAbortedParams(residue.items, param_open)) return error.Invalid;
++        }
+         try calls.append(a, .{ .name = strip(block[name_start..q]), .arguments = .{ .object = arguments } });
+     }
+     if (calls.items.len == 0 or !allSpace(block[at..])) return error.Invalid;
+diff --git a/zig/src/server/tool_parse_test.zig b/zig/src/server/tool_parse_test.zig
+index 1aa464e..16e0e4a 100644
+--- a/zig/src/server/tool_parse_test.zig
++++ b/zig/src/server/tool_parse_test.zig
+@@ -385,3 +385,28 @@ test "the two readings of a block whose value holds its closer: strictly more ca
+         try std.testing.expectEqualStrings("two", try argsOf(a, capped.calls.?[0]));
+     }
+ }
++
++
++test "DSML recovers a valid invoke after an aborted orphan parameter opener and rejects orphan-only invokes" {
++    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
++    defer arena.deinit();
++    const a = arena.allocator();
++    const tools = (try json.parse(a, "[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"properties\":{\"q\":{\"type\":\"string\"}}}}}]")).ok.array;
++    const D = "\u{ff5c}DSML\u{ff5c}";
++    const orphan = "<" ++ D ++ " parameter name<|/dev/null> ";
++    // both DSML spellings: the aborted opener is ignored when valid parameters follow
++    for ([_]bool{ true, false }) |v41| {
++        const opn = if (v41) "<" ++ D ++ " calls>" else "<" ++ D ++ "tool_calls>";
++        const cls = if (v41) "</" ++ D ++ " calls>" else "</" ++ D ++ "tool_calls>";
++        const inv = if (v41) "<" ++ D ++ " invoke name=\"" else "<" ++ D ++ "invoke name=\"";
++        const invc = if (v41) "</" ++ D ++ " invoke>" else "</" ++ D ++ "invoke>";
++        const param = if (v41) "<" ++ D ++ " parameter name=\"" else "<" ++ D ++ "parameter name=\"";
++        const paramc = if (v41) "</" ++ D ++ " parameter>" else "</" ++ D ++ "parameter>";
++        const ok = try std.mem.concat(a, u8, &.{ opn, inv, "lookup\">", orphan, param, "q\" string=\"true\">ok", paramc, invc, cls });
++        const r = try parse(a, ok, tools, null);
++        try std.testing.expectEqual(@as(usize, 1), r.calls.?.len);
++        try std.testing.expectEqualStrings("{\"q\":\"ok\"}", r.calls.?[0].get("function").?.get("arguments").?.string);
++        const bad = try std.mem.concat(a, u8, &.{ opn, inv, "lookup\">", orphan, invc, cls });
++        try std.testing.expect((try parse(a, bad, tools, null)).calls == null);
++    }
++}
+diff --git a/zig/src/server/tool_stream.zig b/zig/src/server/tool_stream.zig
+index 1695412..b09b401 100644
+--- a/zig/src/server/tool_stream.zig
++++ b/zig/src/server/tool_stream.zig
+@@ -309,6 +309,8 @@ pub const Streamer = struct {
+                         if (!d.holding) d.released = d.sent.items.len;
+                         d.current = d.sent.items.len - 1;
+                         s.streamed = true;
++                        d.skipped_orphan = false;
++                        d.args_open = false;
+                         d.p = q + 2;
+                         d.state = .body;
+                     },
+@@ -325,20 +327,36 @@ pub const Streamer = struct {
+                     d.state = .block;
+                     continue;
+                 } else switch (d.state) {
+-                    .body => switch (findIn(t, tool_parse.param41_open, d.p, d.limit())) {
+-                        .wait => return,
+-                        .none => {
+-                            // the invoke's closer: the call is whole, and its brace waits
+-                            d.closing = d.current;
+-                            d.current = null;
+-                            d.pos = d.end.? + tool_parse.invoke41_close.len;
+-                            d.state = .block;
+-                        },
+-                        .at => |ps| {
+-                            d.p = ps + 1; // where the parse looks again when this parameter is not one
+-                            d.ns = ps + tool_parse.param41_open.len;
+-                            d.state = .key;
+-                        },
++                    .body => {
++                        const lim = d.limit();
++                        switch (tool_parse.nextParamOrOrphan(t, d.p, lim, tool_parse.param41_open)) {
++                            .wait => return,
++                            .none => {
++                                // an invoke whose only parameter opener is an aborted orphan is malformed
++                                if (d.skipped_orphan and !d.args_open) {
++                                    d.hold();
++                                    d.current = null;
++                                    d.pos = d.end.? + tool_parse.invoke41_close.len;
++                                    d.state = .block;
++                                    continue;
++                                }
++                                // the invoke's closer: the call is whole, and its brace waits
++                                d.closing = d.current;
++                                d.current = null;
++                                d.pos = d.end.? + tool_parse.invoke41_close.len;
++                                d.state = .block;
++                            },
++                            .skipped => |next| {
++                                d.skipped_orphan = true;
++                                d.p = next;
++                                continue;
++                            },
++                            .valid => |ps| {
++                                d.p = ps + 1; // where the parse looks again when this parameter is not one
++                                d.ns = ps + tool_parse.param41_open.len;
++                                d.state = .key;
++                            },
++                        }
+                     },
+                     .key => switch (findIn(t, "\"", d.ns, d.limit())) {
+                         .wait => return,
+@@ -512,6 +530,8 @@ pub const Dsml = struct {
+     read: usize = 0, // the length of the text read last
+     seen: std.ArrayList(u8) = .empty, // the text read so far (verify checks the finish's text against it)
+     block_calls: usize = 0, // the calls this block made so far
++    skipped_orphan: bool = false, // this invoke had a self-aborted orphan parameter opener
++    args_open: bool = false, // this invoke wrote its "{" with a parameter
+     holding: bool = false, // the block made a second call: its deltas wait for the block's closer
+     queue: std.ArrayList(Value) = .empty, // the deltas that wait
+     released: usize = 0, // the calls whose header went out: sent[0..released]
+@@ -642,6 +662,7 @@ pub const Dsml = struct {
+         const quoted = try json.quote(a, name, .{ .ascii = false });
+         try d.piece(a, try std.mem.concat(a, u8, &.{ if (c.opened) "," else "{", quoted, after }), out);
+         c.opened = true;
++        d.args_open = true;
+     }
+ 
+     /// The JSON-escaped text of a string value's bytes (escaping is per byte, so pieces join to the whole value's).
+@@ -998,6 +1019,21 @@ test "DSML calls stream as the parse reads them: an empty name, a bad invoke lin
+     try expectDsmlParsed(comptime ("Write " ++ dsmlInvoke("Bash", dsmlParam("command", " string=\"true\"", "ls")) ++ " inside a block."), 0);
+ }
+ 
++test "DSML streams a valid invoke after an aborted orphan parameter opener; an orphan-only invoke is held" {
++    const orphan = "<" ++ D ++ " parameter name<|/dev/null> ";
++    const ok = comptime (calls_open ++ dsmlInvoke("Bash", orphan ++ dsmlParam("command", " string=\"true\"", "ls")) ++ calls_close);
++    try expectDsmlParsed(ok, 1);
++    // orphan-only: the parse drops it; the streamer holds the call it started (finish follows the whole parse)
++    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
++    defer arena.deinit();
++    const a = arena.allocator();
++    const bad = comptime (calls_open ++ dsmlInvoke("Bash", orphan) ++ calls_close);
++    const s = try dsmlFeed(a, bad, 1, true);
++    try std.testing.expectEqual(@as(usize, 1), s.dsml.sent.items.len);
++    try std.testing.expect(s.dsml.sent.items[0].held);
++    try std.testing.expect((try tool_parse.parse(a, bad, (try json.parse(a, dsml_tools)).ok.array, null)).calls == null);
++}
++
+ test "a DSML call's brace waits for its block's closer; a block left open sends none" {
+     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+     defer arena.deinit();

@@ -1,0 +1,166 @@
+diff --git a/zig/src/server/anthropic.zig b/zig/src/server/anthropic.zig
+index 6fc6223..a2903a4 100644
+--- a/zig/src/server/anthropic.zig
++++ b/zig/src/server/anthropic.zig
+@@ -51,7 +51,7 @@ fn countTokens(srv: *Server, cx: *Cx, chat: Value) errors.Refused!usize {
+     const thinking = try fields.thinkingFields(cx, chat, srv.effort_levels);
+     const on = thinking.enable orelse srv.config.enable_thinking;
+     // masked as the chat route masks them (issue #21), so the count is the prompt that route serves
+-    const tools = try tool_specs.active(cx, try messages_mod.maskControls(cx.a, srv.text, chat.get("tools")), chat.get("tool_choice"));
++    const tools = try tool_specs.rendered(cx, try messages_mod.maskControls(cx.a, srv.text, chat.get("tools")), chat.get("tool_choice"));
+     const msgs = try messages_mod.normalize(cx, try messages_mod.maskControls(cx.a, srv.text, chat.get("messages")), "system", srv.needs_user_after_tool);
+     const ids_ = prompt.renderIds(srv, cx, msgs, tools, on, srv.effortFor(thinking.effort), true) catch |e| switch (e) {
+         error.Refused => return cx.other(cx.message),
+diff --git a/zig/src/server/chat.zig b/zig/src/server/chat.zig
+index 5f04ed2..9793274 100644
+--- a/zig/src/server/chat.zig
++++ b/zig/src/server/chat.zig
+@@ -25,7 +25,10 @@ pub const Prompt = union(enum) { text: []const u8, ids: []const u32 };
+ /// What a route hands the reply: Python's chat() arguments.
+ pub const Input = struct {
+     messages: Value = .{ .array = &.{} },
++    /// Tools allowed to be called in the reply (empty when tool_choice is "none").
+     tools: []const Value = &.{},
++    /// Tools rendered into the prompt; when null, falls back to ``tools`` (set on ``tool_choice: "none"`` to preserve prefix cache).
++    prompt_tools: ?[]const Value = null,
+     prompt: ?Prompt = null,
+     max_tokens: ?i64 = null,
+     temperature: f64 = 0,
+@@ -37,6 +40,10 @@ pub const Input = struct {
+     token_ids: bool = false,
+     /// The image parts' bytes in prompt order (their placeholders in the messages' text), for an engine with vision.
+     images: []const []const u8 = &.{},
++
++    pub fn renderedTools(self: *const Input) []const Value {
++        return self.prompt_tools orelse self.tools;
++    }
+ };
+ 
+ /// A streamed piece: content text (a string) or a delta object (reasoning or tool calls). ``call`` says whether the
+@@ -189,7 +196,8 @@ pub fn prepare(srv: *Server, cx: *Cx, input: Input, gone: anytype) Failure!Prepa
+         if (input.max_tokens != null and limit > room) return cx.fail(.context_length, "{s} {d} tokens, but the rendered prompt has {d} tokens and requests {d} reply tokens, which exceeds the context window. Reduce the prompt to at most {d} prompt tokens or request at most {d} reply tokens, including chat template and thinking tokens.", .{ errors.context_limit, window, n, limit, @max(0, window - limit), room });
+         limit = @min(limit, room);
+     }
+-    const system_len: usize = if (input.prompt != null) 0 else prompt_mod.systemPrefixLen(srv, cx, input.messages, input.tools, rendered.ids, thinking, effort);
++    const prompt_tools = input.renderedTools();
++    const system_len: usize = if (input.prompt != null) 0 else prompt_mod.systemPrefixLen(srv, cx, input.messages, prompt_tools, rendered.ids, thinking, effort);
+     var shared: std.ArrayList(u32) = .empty;
+     if (system_len > 0) for ([_]i64{ @as(i64, @intCast(system_len)) - 2048, @as(i64, @intCast(system_len)) - 512, @intCast(system_len) }) |cut| {
+         if (cut >= 512) try shared.append(a, @intCast(cut));
+@@ -211,7 +219,7 @@ pub fn prepare(srv: *Server, cx: *Cx, input: Input, gone: anytype) Failure!Prepa
+         .shared_prefixes = shared.items,
+         // a cut just before the conversation's own text: fresh sessions resume their whole harness
+         .chunks = try chunk_plan.withCut(a, try srv.chunks.starts(a, rendered.ids), if (srv.chunks.step > 0) @intCast(@max(system_len, 1) - 1) else 0, rendered.ids.len, srv.chunks.min_chunk),
+-        .tools_json = if (input.tools.len > 0) try json.stringify(a, .{ .array = @constCast(input.tools) }, .{ .ascii = false }) else "",
++        .tools_json = if (prompt_tools.len > 0) try json.stringify(a, .{ .array = @constCast(prompt_tools) }, .{ .ascii = false }) else "",
+     };
+     try srv.checkFeatures(cx, f, input.tools.len > 0, thinking, rendered.ids, input.tools, &request);
+     if (thinking) {
+@@ -295,7 +303,7 @@ pub fn run(srv: *Server, cx: *Cx, input: Input, sink: ?Sink, gone: anytype) Fail
+ /// The text a request's prepare renders and tokenizes, in bytes (its reservation's measure).
+ fn promptBytes(input: Input) usize {
+     var n = prepare_gate.textBytes(input.messages);
+-    for (input.tools) |t| n +|= prepare_gate.textBytes(t);
++    for (input.renderedTools()) |t| n +|= prepare_gate.textBytes(t);
+     if (input.prompt) |p| switch (p) {
+         .text => |t| n +|= t.len,
+         .ids => |toks| n +|= 4 * toks.len,
+diff --git a/zig/src/server/openai.zig b/zig/src/server/openai.zig
+index f9baed3..7e91cba 100644
+--- a/zig/src/server/openai.zig
++++ b/zig/src/server/openai.zig
+@@ -135,7 +135,10 @@ fn plan(srv: *Server, cx: *Cx, is_chat: bool, raw: Value) errors.Refused!Plan {
+     // the client's text stays text: a control token's spelling in it does not become the token (issue #21)
+     if (is_chat) {
+         input.messages = try messages.normalizeImages(cx, try messages.maskControls(cx.a, srv.text, body.get("messages")), "system", srv.needs_user_after_tool, take);
+-        input.tools = try tool_specs.active(cx, try messages.maskControls(cx.a, srv.text, body.get("tools")), body.get("tool_choice"));
++        const req_tools = try messages.maskControls(cx.a, srv.text, body.get("tools"));
++        const req_choice = body.get("tool_choice");
++        input.tools = try tool_specs.active(cx, req_tools, req_choice);
++        if (tool_specs.choiceDisables(req_choice)) input.prompt_tools = try tool_specs.rendered(cx, req_tools, req_choice);
+     } else if (body.get("messages")) |m| if (m == .array and m.array.len > 0) {
+         input.messages = try messages.normalizeImages(cx, (try messages.maskControls(cx.a, srv.text, m)).?, "system", srv.needs_user_after_tool, take);
+     };
+diff --git a/zig/src/server/prompt.zig b/zig/src/server/prompt.zig
+index f741844..a1da217 100644
+--- a/zig/src/server/prompt.zig
++++ b/zig/src/server/prompt.zig
+@@ -55,8 +55,9 @@ pub fn prepare(srv: *Server, cx: *Cx, input: chat.Input, thinking: bool, effort:
+         } },
+         .ids => |ids| return .{ .ids = ids },
+     };
+-    const prompt = try renderIds(srv, cx, input.messages, input.tools, thinking, effort, true);
+-    const history = try renderIds(srv, cx, input.messages, input.tools, thinking, effort, false);
++    const prompt_tools = input.renderedTools();
++    const prompt = try renderIds(srv, cx, input.messages, prompt_tools, thinking, effort, true);
++    const history = try renderIds(srv, cx, input.messages, prompt_tools, thinking, effort, false);
+     var history_len: usize = 0;
+     if (history.len > 0 and history.len < prompt.len and std.mem.eql(u32, prompt[0..history.len], history)) history_len = history.len;
+     if (history_len == 0 and prompt.len > 1 and std.mem.eql(u32, history, prompt)) history_len = prompt.len - 1; // a template with no generation suffix
+diff --git a/zig/src/server/tokens.zig b/zig/src/server/tokens.zig
+index b62cba2..7472f18 100644
+--- a/zig/src/server/tokens.zig
++++ b/zig/src/server/tokens.zig
+@@ -30,7 +30,7 @@ fn tokenize(srv: *Server, cx: *Cx, body: Value) errors.Refused!Value {
+     if (body.has("messages")) {
+         const generation = try flag(cx, body, "add_generation_prompt", true);
+         const msgs = try messages.normalize(cx, try messages.maskControls(cx.a, srv.text, body.get("messages")), "system", srv.needs_user_after_tool);
+-        const tools = tool_specs.active(cx, try messages.maskControls(cx.a, srv.text, body.get("tools")), body.get("tool_choice")) catch |e| switch (e) {
++        const tools = tool_specs.rendered(cx, try messages.maskControls(cx.a, srv.text, body.get("tools")), body.get("tool_choice")) catch |e| switch (e) {
+             error.Refused => return cx.refuse(cx.message), // a ValueError here is a RequestError
+             else => |x| return x,
+         };
+diff --git a/zig/src/server/tool_specs.zig b/zig/src/server/tool_specs.zig
+index 1a20f48..cda9da9 100644
+--- a/zig/src/server/tool_specs.zig
++++ b/zig/src/server/tool_specs.zig
+@@ -68,8 +68,17 @@ fn isFunctionChoice(a: Allocator, c: Value) Allocator.Error!bool {
+     return std.ascii.eqlIgnoreCase(try pyStr(a, t), "function");
+ }
+ 
+-/// The tools the template offers: none for "none", only the named one for a named function.
++/// The tools the reply may call: none for "none", only the named one for a named function.
+ pub fn active(cx: *Cx, tools: ?Value, choice: ?Value) errors.Refused![]Value {
++    return select(cx, tools, choice, false);
++}
++
++/// The tools rendered into the prompt: keeps offered tools under "none" so the session prefix cache stays warm.
++pub fn rendered(cx: *Cx, tools: ?Value, choice: ?Value) errors.Refused![]Value {
++    return select(cx, tools, choice, true);
++}
++
++fn select(cx: *Cx, tools: ?Value, choice: ?Value, keep_on_none: bool) errors.Refused![]Value {
+     var specs: []Value = &.{};
+     if (tools) |t| if (t != .null) {
+         if (t != .array) return cx.other("tools must be a list");
+@@ -79,7 +88,7 @@ pub fn active(cx: *Cx, tools: ?Value, choice: ?Value) errors.Refused![]Value {
+         }
+         specs = t.array;
+     };
+-    if (choiceDisables(choice)) return &.{};
++    if (choiceDisables(choice)) return if (keep_on_none) specs else &.{};
+     if (specs.len == 0) {
+         if (try choiceRequiresCall(cx.a, choice)) return cx.other("tool_choice requires a tool call, but the request offers no tools");
+         return &.{};
+@@ -95,3 +104,21 @@ pub fn active(cx: *Cx, tools: ?Value, choice: ?Value) errors.Refused![]Value {
+     if (named.items.len == 0) return cx.fail(.other, "tool_choice requested unknown tool '{s}'", .{requested});
+     return named.items;
+ }
++
++
++test "tool_choice none: active hides tools, rendered keeps them for the prompt prefix cache" {
++    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
++    defer arena.deinit();
++    var cx: Cx = .{ .a = arena.allocator() };
++    const tools = (try json.parse(cx.a, "[{\"type\":\"function\",\"function\":{\"name\":\"lookup\"}}]")).ok;
++    const none = Value{ .string = "none" };
++    const auto = Value{ .string = "auto" };
++    try std.testing.expectEqual(@as(usize, 0), (try active(&cx, tools, none)).len);
++    try std.testing.expectEqual(@as(usize, 1), (try rendered(&cx, tools, none)).len);
++    try std.testing.expectEqual(@as(usize, 1), (try active(&cx, tools, auto)).len);
++    try std.testing.expectEqual(@as(usize, 1), (try rendered(&cx, tools, auto)).len);
++    // anthropic's {"type": "none"} spelling
++    const anthropic_none = (try json.parse(cx.a, "{\"type\":\"none\"}")).ok;
++    try std.testing.expectEqual(@as(usize, 0), (try active(&cx, tools, anthropic_none)).len);
++    try std.testing.expectEqual(@as(usize, 1), (try rendered(&cx, tools, anthropic_none)).len);
++}

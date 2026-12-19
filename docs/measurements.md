@@ -6,6 +6,10 @@ What was checked on a pair of Sparks, and how it was measured. The headline deco
 
 - `DRY_RUN=1 ./start.sh` prints the link it found (on a pair of Sparks) and both ranks' docker commands; `./stop.sh`
   and `scripts/*.sh` pass `bash -n`.
+- `perf/ds41-prefill-decode-ports` (`0086`–`0088`): the complete patch series applies cleanly to a fresh `fbbc971`
+  checkout and host `zig build test` passes (`23/23 steps`, `483/483` tests). `0088`'s CUDA source has not been compiled
+  on the authoring Pi; the Spark build/bit-exactness/performance checklist is in
+  [`prefill-decode-ports-test-plan.md`](prefill-decode-ports-test-plan.md) (agent prompt in [`AGENT.md`](../AGENT.md)).
 - The kit's RoPE tables, made from this checkpoint's `config.json`, match the kit's recorded sha256 (4 of 4), and the
   token map made from its `tokenizer.json` is byte for byte the one the kit's Engram fixtures were recorded with.
   `scripts/prepare.sh` checks both on every run. The checkpoint holds all 43 `gate.bias_vl` tensors (F32) the image

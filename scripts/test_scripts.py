@@ -330,6 +330,24 @@ detect_links() {
         self.assertEqual(sorted(self.launched()), ["head", "w1"], out)
         self.assertIn("is now LIVE", out)
 
+    def test_engram_fp8_and_gate_knobs_validated_and_forwarded(self):
+        for var in ["ENGRAM_WKV_FP8", "CUDA_FUSE_DEC"]:
+            for bad in ["2", "yes"]:
+                with self.subTest(var=var, bad=bad):
+                    code, out = self.run_script(["start.sh", "restart"], {"PREPARE": "0", var: bad})
+                    self.assertNotEqual(code, 0, out)
+                    self.assertIn(f"{var} is 0 or 1", out)
+                    self.assertEqual(self.launched(), [], out)
+        code, out = self.run_script(["start.sh", "restart"],
+                                    {"PREPARE": "0", "ENGRAM_WKV_FP8": "1", "CUDA_FUSE_DEC": "0"})
+        self.assertEqual(code, 0, out)
+        log = (self.sim / "docker.log").read_text()
+        runs = [line for line in log.splitlines() if " docker run -d " in line]
+        self.assertEqual(sorted(line.split()[0] for line in runs), ["head", "w1"], out)
+        for line in runs:
+            self.assertIn("TF_DS_ENGRAM_WKV_FP8=1", line)
+            self.assertIn("TF_DS_CUDA_FUSE_DEC=0", line)
+
     def test_graphs_with_a_pool_off_the_4096_grid_warns(self):
         # issues #65 and #63: a round's context bucket is capped at the pool, so a pool off the 4,096 grid gives the
         # indexer's _index_score a tile count the kit has no captured variant for (MissingTritonVariant, then 901)
@@ -484,8 +502,12 @@ class PreparedState(ScriptTest):
         self.assertIn("chat_template", out)
 
     def test_marker_does_not_depend_on_the_locale(self):
+        available = subprocess.run(["locale", "-a"], capture_output=True, text=True).stdout.split()
+        alt = next((x for x in ("en_US.UTF-8", "en_US.utf8", "en_GB.utf8", "C.utf8") if x in available), None)
+        if alt is None:
+            self.skipTest("no UTF-8 locale installed")
         a = self.state({"HF_CACHE": "/data/\u00e5", "LC_ALL": "C"})
-        b = self.state({"HF_CACHE": "/data/\u00e5", "LC_ALL": "en_US.UTF-8"})
+        b = self.state({"HF_CACHE": "/data/\u00e5", "LC_ALL": alt})
         self.assertEqual(a, b)
 
     def test_writing_the_marker(self):
