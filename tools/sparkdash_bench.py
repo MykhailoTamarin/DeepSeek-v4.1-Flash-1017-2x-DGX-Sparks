@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """Reproduce the sparkDash decode and prefill benchmark cells used in README.md.
 
-Source protocol: https://github.com/MiaAI-Lab/sparkDash (cloned locally for reference:
-commit 1a728d0), specifically:
+Credits:
+  sparkDash by Mia's AI Lab (MiaAI-Lab) — https://github.com/MiaAI-Lab/sparkDash
+  Reference commit: 1a728d0fecb86f996f4bb61d726fa2bde6fa6b0e (Apache-2.0 / MIT).
+  The prompt catalog and measurement protocol in this file are reproduced from Mia's AI Lab's
+  sparkDash for benchmark compatibility; the Python implementation here is original to this recipe.
+
+Source protocol:
   - server/collectors/DecodeBench.js + src/shared/llmPrompts.js
   - server/collectors/PrefillBench.js + server/collectors/contextFill.js
   - server/collectors/LlmStreaming.js
@@ -34,6 +39,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MODEL = "DeepSeek-V4.1-Flash-1214"
+CREDIT = ("Benchmark protocol and prompts reproduce sparkDash by Mia's AI Lab (MiaAI-Lab), "
+          "https://github.com/MiaAI-Lab/sparkDash, commit 1a728d0 (Apache-2.0 / MIT).")
 
 # --- exact sparkDash prompt catalog (src/shared/llmPrompts.js) ---
 DECODE_PROSE_PROMPT = (
@@ -846,6 +853,7 @@ def main():
           f"cool_target={args.max_temp_c}C cooldown={'off' if gate.disabled else 'on'}", flush=True)
     thermal_log = []
     out = {"schema": 1, "source": "sparkDash protocol (MiaAI-Lab/sparkDash 1a728d0)",
+           "credit": CREDIT,
            "url": client.url, "model": model, "worker": gate.worker, "config": vars(args),
            "started": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     if args.suite in ("all", "decode"):
