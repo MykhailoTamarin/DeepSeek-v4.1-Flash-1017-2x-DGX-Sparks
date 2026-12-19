@@ -27,21 +27,23 @@ Measured on one pair of **headless** Sparks (neither runs a desktop or GUI) serv
 (`Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw` @ `8aa45ea4`), with both GPUs capped at 2,200 MHz,
 the configuration in [`.env.example`](.env.example) at the time of these runs: `CONTEXT=1048576`, `POOL=3276800`,
 `DISPLAY_KV_MIB=2032`, `PARALLEL=4`, `MAX_TOKENS=65536`, spill 64 GiB, FP8 MoE and dense projections on,
-`TF_DS_ENGRAM_DEDUP=1`, `TF_DS_IDX_SPLIT=1`, `ENGRAM_AIO=0`, T25/T26/T27 off. Up to 4 streams, drafts on, real prose
-and code prompts, sparkDash's cells (5 reps each, measured through the API from another machine):
+`ENGRAM_WKV_FP8=1`, `TF_DS_ENGRAM_DEDUP=1`, `TF_DS_IDX_SPLIT=1`, `ENGRAM_AIO=0`, T25/T26/T27 off. Up to 4 streams,
+drafts on, real prose and code prompts, sparkDash's cells (5 reps each; reproduced on 2026-12-19 with
+`tools/sparkdash_bench.py` on image `tensorfold-dsv41:exl3-tp2-a99e3824e415`, waiting for both Sparks to cool
+to <=60 C before each measurement):
 
 | Decode, tok/s (aggregate, per stream, TTFT) | 1 stream | 2 streams | 3 streams | 4 streams |
 | --- | --- | --- | --- | --- |
-| Prose, temperature 0, thinking off, top_k 20 | 68.4 (TTFT 139 ms) | 85.4 total, 45.5 each (TTFT 309 ms) | 115.4 total, 41.3 each (TTFT 352 ms) | 127.5 total, 35.0 each (TTFT 440 ms) |
-| Prose, temperature 0.7, thinking on, top_k 20 | 67.0 (TTFT 216 ms) | 80.9 total, 44.1 each (TTFT 359 ms) | 94.5 total, 34.8 each (TTFT 465 ms) | 107.9 total, 30.5 each (TTFT 569 ms) |
-| Code, temperature 0, thinking off, top_k 20 | 118.8 (TTFT 213 ms) | 142.8 total, 77.6 each (TTFT 311 ms) | 154.4 total, 57.8 each (TTFT 410 ms) | 141.2 total, 43.6 each (TTFT 516 ms) |
-| Code, temperature 0.7, thinking on, top_k 20 | 62.3 (TTFT 274 ms) | 86.1 total, 46.0 each (TTFT 408 ms) | 102.3 total, 39.3 each (TTFT 568 ms) | 111.4 total, 31.9 each (TTFT 669 ms) |
+| Prose, temperature 0, thinking off, top_k 20 | 74.4 (TTFT 128 ms) | 110.7 total, 56.6 each (TTFT 228 ms) | 134.0 total, 45.7 each (TTFT 304 ms) | 158.6 total, 41.3 each (TTFT 378 ms) |
+| Prose, temperature 0.7, thinking on, top_k 20 | 62.1 (TTFT 202 ms) | 85.0 total, 45.2 each (TTFT 329 ms) | 99.8 total, 35.3 each (TTFT 438 ms) | 114.0 total, 30.0 each (TTFT 545 ms) |
+| Code, temperature 0, thinking off, top_k 20 | 118.6 (TTFT 196 ms) | 151.5 total, 77.1 each (TTFT 287 ms) | 167.2 total, 57.9 each (TTFT 403 ms) | 161.5 total, 43.0 each (TTFT 488 ms) |
+| Code, temperature 0.7, thinking on, top_k 20 | 67.8 (TTFT 261 ms) | 95.8 total, 52.3 each (TTFT 386 ms) | 109.0 total, 40.2 each (TTFT 523 ms) | 122.7 total, 33.8 each (TTFT 650 ms) |
 
 | Prefill, prompt tokens | 4K | 8K | 16K | 32K | 64K | 128K | 256K |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| tok/s | 3,094.6 | 3,143.2 | 3,175.9 | 3,192.5 | 3,157.2 | 2,987.7 | 2,789.7 |
-| TTFT | 1.52 s | 2.81 s | 5.36 s | 10.46 s | 20.96 s | 44.07 s | 94.17 s |
-| Prompt tokens counted | 4,116 | 8,212 | 16,402 | 32,789 | 65,556 | 131,093 | 262,166 |
+| tok/s | 3,218.7 | 3,208.2 | 3,250.5 | 3,172.6 | 3,122.3 | 3,001.7 | 2,786.0 |
+| TTFT | 1.47 s | 2.76 s | 5.24 s | 10.53 s | 21.19 s | 43.87 s | 94.30 s |
+| Prompt tokens counted | 4,111 | 8,215 | 16,405 | 32,787 | 65,555 | 131,090 | 262,162 |
 
 To reproduce these exact cells, run `python3 tools/sparkdash_bench.py` on the Spark head (stdlib only;
 source protocol: `MiaAI-Lab/sparkDash` commit `1a728d0`). It recreates sparkDash's decode cells (prose/code,

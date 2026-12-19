@@ -47,6 +47,15 @@ cleanly to a fresh `fbbc971` checkout; host `zig build test` passes **652/652** 
   temperatures to drop to <=60 C before every warmup/calibration/measured request (configurable
   `--max-temp-c`), logs the cooldown waits, and prints markdown tables for refreshing README numbers.
   The Spark skill now requires thermal cooldown before timed tests via `spark-cool.sh` or the script.
+- **README numbers refreshed (2026-12-19)**: full sparkDash-protocol run on image `a99e3824e415`
+  (`ENGRAM_WKV_FP8=1`, Triton `_engram_gate`, FP8 MoE/dense on, <=60 C cooldown before every measured
+  request): prefill 4K/8K/16K/32K/64K/128K/256K **3,218.7 / 3,208.2 / 3,250.5 / 3,172.6 / 3,122.3 /
+  3,001.7 / 2,786.0 tok/s** (TTFT 1.47/2.76/5.24/10.53/21.19/43.87/94.30 s); decode 1/2/3/4 streams:
+  prose temp 0 **74.4 / 110.7 / 134.0 / 158.6** aggregate tok/s, prose temp 0.7 thinking **62.1 / 85.0 /
+  99.8 / 114.0**, code temp 0 **118.6 / 151.5 / 167.2 / 161.5**, code temp 0.7 thinking **67.8 / 95.8 /
+  109.0 / 122.7**. Delta vs previous README table: decode mixed-stream aggregate up to +29.6% (prose t0 x2),
+  code t0.7 thinking +6.5-11.3%, single-stream prose t0 +8.8%; prefill +4.0% at 4K, +2.1-2.3% at 8K-16K,
+  within noise (-1.1%..+0.5%) from 32K-256K.
 - **Recipe tests:** `scripts/test_scripts.py` (35 tests) and `tools/test_pool_settings.py` (2 tests) pass, including
   validation and both-rank forwarding of `ENGRAM_WKV_FP8`; the other Python recipe tests pass except
   `scripts/test_ablit_stock_dtypes.py`, which needs torch/safetensors in the serving image (not installed on the Pi).
