@@ -78,15 +78,11 @@ index f6d2ea5..a282e46 100644
 +    if (opener.len < 3) return .none;
 +    const prefix = opener[0 .. opener.len - 2];
 +    const hay_end = @min(t.len, limit orelse t.len);
-+    if (from > hay_end) return .none;
++    if (from >= hay_end) return if (limit == null) .wait else .none;
 +    var p = from;
 +    while (p < hay_end) {
 +        const i = std.mem.indexOfPos(u8, t[0..hay_end], p, prefix) orelse {
-+            if (limit == null) {
-+                const tail = @max(from, hay_end -| (prefix.len - 1));
-+                if (tail < hay_end and std.mem.startsWith(u8, prefix, t[tail..hay_end])) return .wait;
-+            }
-+            return .none;
++            return if (limit == null) .wait else .none;
 +        };
 +        if (i + opener.len <= hay_end and std.mem.startsWith(u8, t[i..], opener)) return .{ .valid = i };
 +        if (limit == null and i + opener.len > hay_end and std.mem.startsWith(u8, opener, t[i..hay_end])) return .wait;
@@ -99,7 +95,7 @@ index f6d2ea5..a282e46 100644
 +            .no => p = i + 1,
 +        }
 +    }
-+    return .none;
++    return if (limit == null) .wait else .none;
 +}
 +
  /// (start, end, payload) of each tool-call block in order; a block inside an earlier one is part of it.
