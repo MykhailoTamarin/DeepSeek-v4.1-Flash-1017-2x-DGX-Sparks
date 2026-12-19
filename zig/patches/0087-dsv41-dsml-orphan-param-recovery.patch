@@ -15,7 +15,7 @@ diff --git a/zig/src/server/tool_parse.zig b/zig/src/server/tool_parse.zig
 index f6d2ea5..a282e46 100644
 --- a/zig/src/server/tool_parse.zig
 +++ b/zig/src/server/tool_parse.zig
-@@ -56,6 +56,89 @@ fn allSpace(s: []const u8) bool {
+@@ -56,6 +56,85 @@ fn allSpace(s: []const u8) bool {
      return strip(s).len == 0;
  }
  
@@ -101,7 +101,7 @@ index f6d2ea5..a282e46 100644
  /// (start, end, payload) of each tool-call block in order; a block inside an earlier one is part of it.
  /// The text before the first DSML calls block: a ``<tool_call>`` inside one is an argument's text, not a call.
  pub fn beforeDsml(text: []const u8) []const u8 {
-@@ -554,6 +637,8 @@ fn dsml41Calls(a: Allocator, block: []const u8, known: *const std.StringArrayHas
+@@ -554,6 +633,8 @@ fn dsml41Calls(a: Allocator, block: []const u8, known: *const std.StringArrayHas
              try arguments.put(a, body[ns..nq], v);
          }
          if (name.len == 0) continue;
@@ -110,7 +110,7 @@ index f6d2ea5..a282e46 100644
          const offered = known.get(try std.ascii.allocLowerString(a, name));
          if (max_calls) |m| if (calls.items.len >= m or offered == null or !tool_params.finite(.{ .object = arguments })) continue;
          try calls.append(a, try openaiCall(a, offered orelse name, .{ .object = arguments }));
-@@ -600,7 +685,9 @@ fn dsmlCalls(a: Allocator, block: []const u8) Error![]Call {
+@@ -600,7 +681,9 @@ fn dsmlCalls(a: Allocator, block: []const u8) Error![]Call {
              }
          }
          try residue.appendSlice(a, body[kept..]);
