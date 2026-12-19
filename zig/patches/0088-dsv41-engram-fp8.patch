@@ -1,5 +1,5 @@
 diff --git a/zig/build/cuda.zig b/zig/build/cuda.zig
-index 37b46e5..3a6789b 100644
+index 37b46e555..3a6789b16 100644
 --- a/zig/build/cuda.zig
 +++ b/zig/build/cuda.zig
 @@ -35,6 +35,7 @@ const kernels = [_]Kernel{
@@ -12,10 +12,10 @@ index 37b46e5..3a6789b 100644
  
 diff --git a/zig/kernels/cuda/engram_fp8.cu b/zig/kernels/cuda/engram_fp8.cu
 new file mode 100644
-index 0000000..dfa729a
+index 000000000..1d175041c
 --- /dev/null
 +++ b/zig/kernels/cuda/engram_fp8.cu
-@@ -0,0 +1,713 @@
+@@ -0,0 +1,664 @@
 +// 0114a (TF_DSV41_ENGRAM_WKV_FP8): FP8 E4M3 + per-row FP32 scale acceleration for L{1,14}.engram.wkv on sm_89+ / sm_121.
 +// - Load-time GPU quantizer: BF16 W [N, K] -> plain row-major E4M3 W_fp8 [N, K] + FP32 scale [N].
 +// - Decode (R = 1..16): software-pipelined L2::evict_first 128-bit streaming GEMV/GEMM with SMEM-cached FP32 X [R, BK].
@@ -52,14 +52,6 @@ index 0000000..dfa729a
 +    uint64_t pol = 0;
 +#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
 +    asm volatile("createpolicy.fractional.L2::evict_first.b64 %0, 1.0;\n" : "=l"(pol));
-+#endif
-+    return pol;
-+}
-+
-+__device__ __forceinline__ uint64_t ld_nc_evict_last_pol() {
-+    uint64_t pol = 0;
-+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
-+    asm volatile("createpolicy.fractional.L2::evict_last.b64 %0, 1.0;\n" : "=l"(pol));
 +#endif
 +    return pol;
 +}
@@ -229,7 +221,7 @@ index 0000000..dfa729a
 +#endif
 +}
 +
-+template <int R_MAX, bool R_EXACT, int BN_WARP, int STEPS, int L2MODE = 0>
++template <int R_MAX, bool R_EXACT, int BN_WARP, int STEPS>
 +__device__ __forceinline__ void decode_body(const DecodeArgs a) {
 +    constexpr int NWARPS = 4;
 +    constexpr int THREADS = NWARPS * 32;
@@ -244,9 +236,7 @@ index 0000000..dfa729a
 +
 +    __shared__ __align__(16) float4 sm_x[STEPS][R_MAX][4][32];
 +
-+    uint64_t w_pol = 0;
-+    if constexpr (L2MODE == 0) w_pol = ld_nc_evict_pol();
-+    else if constexpr (L2MODE == 2) w_pol = ld_nc_evict_last_pol();
++    const uint64_t w_pol = ld_nc_evict_pol();
 +    const uint8_t* w_rows[BN_WARP];
 +    bool n_ok[BN_WARP];
 +#pragma unroll
@@ -261,11 +251,7 @@ index 0000000..dfa729a
 +#pragma unroll
 +        for (int b = 0; b < BN_WARP; ++b) {
 +            if (n_ok[b] && k_ok) {
-+                if constexpr (L2MODE == 1) {
-+                    dst[b] = __ldg(reinterpret_cast<const uint4*>(w_rows[b] + k_col));
-+                } else {
-+                    dst[b] = ld_nc_evict(reinterpret_cast<const uint4*>(w_rows[b] + k_col), w_pol);
-+                }
++                dst[b] = ld_nc_evict(reinterpret_cast<const uint4*>(w_rows[b] + k_col), w_pol);
 +            } else {
 +                dst[b] = make_uint4(0u, 0u, 0u, 0u);
 +            }
@@ -519,7 +505,6 @@ index 0000000..dfa729a
 +    static constexpr int SMEM = ST * STAGE;
 +};
 +
-+using QmmaSmall = QmmaCfg<16, 128, 1, 4, 3, 64>; // 27 KiB SMEM, 128 threads, 16 acc regs/thread (M = 1..16)
 +using QmmaMid = QmmaCfg<64, 128, 2, 4, 3, 64>;   // 36 KiB SMEM, 256 threads, 32 acc regs/thread (M = 17..128)
 +using QmmaBig = QmmaCfg<128, 128, 4, 2, 3, 64>;  // 48 KiB SMEM, 256 threads, 64 acc regs/thread (M > 128)
 +
@@ -686,11 +671,6 @@ index 0000000..dfa729a
 +    dsv41_engram_fp8::decode_body<16, false, 2, 1>(a);
 +}
 +
-+extern "C" __global__ void __launch_bounds__(128, 3)
-+tf_ds_engram_fp8_qmma_small(const dsv41_engram_fp8::QmmaArgs p) {
-+    dsv41_engram_fp8::qmma_body<dsv41_engram_fp8::QmmaSmall>(p);
-+}
-+
 +extern "C" __global__ void __launch_bounds__(256, 2)
 +tf_ds_engram_fp8_qmma_mid(const dsv41_engram_fp8::QmmaArgs p) {
 +    dsv41_engram_fp8::qmma_body<dsv41_engram_fp8::QmmaMid>(p);
@@ -700,37 +680,8 @@ index 0000000..dfa729a
 +tf_ds_engram_fp8_qmma_big(const dsv41_engram_fp8::QmmaArgs p) {
 +    dsv41_engram_fp8::qmma_body<dsv41_engram_fp8::QmmaBig>(p);
 +}
-+
-+// Experiment variants (default path unchanged): L2 cache policy and wider warp tiles.
-+#define TF_ENGRAM_DECODE_KERNEL(name, rmax, exact, bnw, steps, l2, lb) \
-+extern "C" __global__ void __launch_bounds__(128, lb) \
-+tf_ds_engram_fp8_decode_##name(const dsv41_engram_fp8::DecodeArgs a) { \
-+    dsv41_engram_fp8::decode_body<rmax, exact, bnw, steps, l2>(a); \
-+}
-+
-+#define TF_ENGRAM_DECODE_FAMILY(suffix, l2) \
-+    TF_ENGRAM_DECODE_KERNEL(r1_##suffix, 1, true, 4, 2, l2, 4) \
-+    TF_ENGRAM_DECODE_KERNEL(r2_##suffix, 2, true, 4, 2, l2, 4) \
-+    TF_ENGRAM_DECODE_KERNEL(r3_##suffix, 3, true, 4, 2, l2, 4) \
-+    TF_ENGRAM_DECODE_KERNEL(r4_##suffix, 4, true, 4, 2, l2, 4) \
-+    TF_ENGRAM_DECODE_KERNEL(r6_##suffix, 6, false, 4, 1, l2, 4) \
-+    TF_ENGRAM_DECODE_KERNEL(r8_##suffix, 8, false, 2, 1, l2, 4) \
-+    TF_ENGRAM_DECODE_KERNEL(r16_##suffix, 16, false, 2, 1, l2, 3)
-+
-+TF_ENGRAM_DECODE_FAMILY(cached, 1)
-+TF_ENGRAM_DECODE_FAMILY(last, 2)
-+#undef TF_ENGRAM_DECODE_FAMILY
-+
-+TF_ENGRAM_DECODE_KERNEL(r1_tune, 1, true, 8, 2, 0, 2)
-+TF_ENGRAM_DECODE_KERNEL(r2_tune, 2, true, 8, 2, 0, 2)
-+TF_ENGRAM_DECODE_KERNEL(r3_tune, 3, true, 8, 2, 0, 2)
-+TF_ENGRAM_DECODE_KERNEL(r4_tune, 4, true, 8, 2, 0, 2)
-+TF_ENGRAM_DECODE_KERNEL(r6_tune, 6, false, 8, 1, 0, 2)
-+TF_ENGRAM_DECODE_KERNEL(r8_tune, 8, false, 4, 1, 0, 3)
-+TF_ENGRAM_DECODE_KERNEL(r16_tune, 16, false, 4, 1, 0, 2)
-+#undef TF_ENGRAM_DECODE_KERNEL
 diff --git a/zig/src/cuda/kernels.zig b/zig/src/cuda/kernels.zig
-index c5feadf..f8490b0 100644
+index c5feadf55..f8490b049 100644
 --- a/zig/src/cuda/kernels.zig
 +++ b/zig/src/cuda/kernels.zig
 @@ -37,6 +37,8 @@ pub const dsv41_rdma: []const u8 = if (available) &Blob("fatbin_dsv41_rdma").byt
@@ -744,10 +695,10 @@ index c5feadf..f8490b0 100644
  pub const dsv41_port: []const u8 = if (available and options.has_dsv41_port) &Blob("fatbin_dsv41_port").bytes else &.{};
 diff --git a/zig/src/families/dsv41/engram_fp8.zig b/zig/src/families/dsv41/engram_fp8.zig
 new file mode 100644
-index 0000000..495c39c
+index 000000000..27610eca5
 --- /dev/null
 +++ b/zig/src/families/dsv41/engram_fp8.zig
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,177 @@
 +//! 0088: native CUDA FP8 Engram wkv (port of TensorFold main #263 / 0114).
 +//! - TF_DS_ENGRAM_WKV_FP8=1 (recipe default): L{1,14}.engram.wkv is quantized on upload to FP8 E4M3 + per-row FP32
 +//!   scale and computed with streaming decode (R<=16) or QMMA.16832 prefill (R>16) kernels (engram_fp8.cu).
@@ -791,11 +742,6 @@ index 0000000..495c39c
 +    return std.mem.eql(u8, std.mem.span(v), want);
 +}
 +
-+fn envInt(name: [:0]const u8, default: usize) usize {
-+    const v = std.c.getenv(name) orelse return default;
-+    return std.fmt.parseInt(usize, std.mem.span(v), 10) catch default;
-+}
-+
 +/// TF_DS_ENGRAM_WKV_FP8=1 enables FP8 engram.wkv (recipe default; 0 keeps the BF16 path).
 +pub fn enabled() bool {
 +    return envIs("TF_DS_ENGRAM_WKV_FP8", "1");
@@ -806,69 +752,36 @@ index 0000000..495c39c
 +    return std.mem.alignForward(usize, rows * cols, 256) + rows * @sizeOf(f32);
 +}
 +
-+const decode_names = [_][:0]const u8{
-+    "tf_ds_engram_fp8_decode_r1",  "tf_ds_engram_fp8_decode_r2", "tf_ds_engram_fp8_decode_r3",
-+    "tf_ds_engram_fp8_decode_r4",  "tf_ds_engram_fp8_decode_r6", "tf_ds_engram_fp8_decode_r8",
-+    "tf_ds_engram_fp8_decode_r16",
-+};
-+const decode_cached_names = [_][:0]const u8{
-+    "tf_ds_engram_fp8_decode_r1_cached",  "tf_ds_engram_fp8_decode_r2_cached", "tf_ds_engram_fp8_decode_r3_cached",
-+    "tf_ds_engram_fp8_decode_r4_cached",  "tf_ds_engram_fp8_decode_r6_cached", "tf_ds_engram_fp8_decode_r8_cached",
-+    "tf_ds_engram_fp8_decode_r16_cached",
-+};
-+const decode_last_names = [_][:0]const u8{
-+    "tf_ds_engram_fp8_decode_r1_last",  "tf_ds_engram_fp8_decode_r2_last", "tf_ds_engram_fp8_decode_r3_last",
-+    "tf_ds_engram_fp8_decode_r4_last",  "tf_ds_engram_fp8_decode_r6_last", "tf_ds_engram_fp8_decode_r8_last",
-+    "tf_ds_engram_fp8_decode_r16_last",
-+};
-+const decode_tune_names = [_][:0]const u8{
-+    "tf_ds_engram_fp8_decode_r1_tune",  "tf_ds_engram_fp8_decode_r2_tune", "tf_ds_engram_fp8_decode_r3_tune",
-+    "tf_ds_engram_fp8_decode_r4_tune",  "tf_ds_engram_fp8_decode_r6_tune", "tf_ds_engram_fp8_decode_r8_tune",
-+    "tf_ds_engram_fp8_decode_r16_tune",
-+};
-+
 +pub const Kernels = struct {
 +    module: cuda.Module,
 +    quant: cuda.Function,
 +    quant_x: cuda.Function,
-+    decode: [7]cuda.Function,
-+    decode_cached: [7]cuda.Function,
-+    decode_last: [7]cuda.Function,
-+    decode_tune: [7]cuda.Function,
-+    qmma_small: cuda.Function,
++    decode_r1: cuda.Function,
++    decode_r2: cuda.Function,
++    decode_r3: cuda.Function,
++    decode_r4: cuda.Function,
++    decode_r6: cuda.Function,
++    decode_r8: cuda.Function,
++    decode_r16: cuda.Function,
 +    qmma_mid: cuda.Function,
 +    qmma_big: ?cuda.Function = null,
-+    l2_mode: u8 = 0,
-+    tune: u8 = 0,
-+    qmma_r: usize = 0,
 +
 +    pub fn load(d: *const cuda.Driver, image: []const u8) !Kernels {
 +        var m = try cuda.Module.load(d, image);
 +        errdefer m.unload();
-+        var dec: [7]cuda.Function = undefined;
-+        var dec_c: [7]cuda.Function = undefined;
-+        var dec_l: [7]cuda.Function = undefined;
-+        var dec_t: [7]cuda.Function = undefined;
-+        inline for (decode_names, 0..) |name, i| {
-+            dec[i] = try m.function(name);
-+            dec_c[i] = try m.function(decode_cached_names[i]);
-+            dec_l[i] = try m.function(decode_last_names[i]);
-+            dec_t[i] = try m.function(decode_tune_names[i]);
-+        }
 +        return .{
 +            .module = m,
 +            .quant = try m.function("tf_ds_engram_quant_fp8"),
 +            .quant_x = try m.function("tf_ds_engram_quant_x_fp8"),
-+            .decode = dec,
-+            .decode_cached = dec_c,
-+            .decode_last = dec_l,
-+            .decode_tune = dec_t,
-+            .qmma_small = try m.function("tf_ds_engram_fp8_qmma_small"),
++            .decode_r1 = try m.function("tf_ds_engram_fp8_decode_r1"),
++            .decode_r2 = try m.function("tf_ds_engram_fp8_decode_r2"),
++            .decode_r3 = try m.function("tf_ds_engram_fp8_decode_r3"),
++            .decode_r4 = try m.function("tf_ds_engram_fp8_decode_r4"),
++            .decode_r6 = try m.function("tf_ds_engram_fp8_decode_r6"),
++            .decode_r8 = try m.function("tf_ds_engram_fp8_decode_r8"),
++            .decode_r16 = try m.function("tf_ds_engram_fp8_decode_r16"),
 +            .qmma_mid = try m.function("tf_ds_engram_fp8_qmma_mid"),
 +            .qmma_big = m.function("tf_ds_engram_fp8_qmma_big") catch null,
-+            .l2_mode = @intCast(envInt("TF_DS_ENGRAM_FP8_L2", 0)),
-+            .tune = @intCast(envInt("TF_DS_ENGRAM_FP8_TUNE", 0)),
-+            .qmma_r = envInt("TF_DS_ENGRAM_FP8_QMMA_R", 0),
 +        };
 +    }
 +
@@ -894,14 +807,16 @@ index 0000000..495c39c
 +pub fn decode(k: *const Kernels, s: cuda.Stream, x: u64, w_packed: u64, y: u64, m: usize, n: usize, kdim: usize, x_rs: usize, y_rs: usize) !void {
 +    if (m == 0 or n == 0 or kdim == 0 or m > 16) return error.Unsupported;
 +    if ((kdim & 31) != 0) return error.Unsupported;
-+    const idx: usize = if (m == 1) 0 else if (m == 2) 1 else if (m == 3) 2 else if (m == 4) 3 else if (m <= 6) 4 else if (m <= 8) 5 else 6;
-+    const table = if (k.tune != 0) k.decode_tune else switch (k.l2_mode) {
-+        1 => k.decode_cached,
-+        2 => k.decode_last,
-+        else => k.decode,
++    const fun: cuda.Function = switch (m) {
++        1 => k.decode_r1,
++        2 => k.decode_r2,
++        3 => k.decode_r3,
++        4 => k.decode_r4,
++        5, 6 => k.decode_r6,
++        7, 8 => k.decode_r8,
++        else => k.decode_r16,
 +    };
-+    const fun: cuda.Function = table[idx];
-+    const bn_cta: usize = if (k.tune != 0) (if (m <= 6) 32 else 16) else (if (m <= 6) 16 else 8);
++    const bn_cta: usize = if (m <= 6) 16 else 8;
 +    const da: DecodeArgs = .{
 +        .x = x,
 +        .w_fp8 = w_packed,
@@ -918,7 +833,10 @@ index 0000000..495c39c
 +    try cuda.launch.launch(fun, .{ .grid = .{ .x = @intCast((n + bn_cta - 1) / bn_cta) }, .block = .{ .x = 128 } }, s, &a);
 +}
 +
-+fn quantX(k: *const Kernels, s: cuda.Stream, x: u64, x_rs: usize, xq: u64, xs: u64, m: usize, kdim: usize) !void {
++/// R > 16 prefill: quantize X BF16 [m, k] into xq/xs (caller-owned scratch), then QMMA.16832 GEMM into y BF16 [m, n].
++pub fn qmma(k: *const Kernels, s: cuda.Stream, x: u64, x_rs: usize, w_packed: u64, y: u64, m: usize, n: usize, kdim: usize, y_rs: usize, xq: u64, xs: u64) !void {
++    if (m == 0 or n == 0 or kdim == 0 or xq == 0 or xs == 0) return error.Unsupported;
++    if ((kdim & 31) != 0) return error.Unsupported;
 +    var qa: cuda.Args = .{};
 +    qa.add(x);
 +    qa.add(@as(i64, @intCast(x_rs)));
@@ -927,38 +845,6 @@ index 0000000..495c39c
 +    qa.add(@as(c_int, @intCast(m)));
 +    qa.add(@as(c_int, @intCast(kdim)));
 +    try cuda.launch.launch(k.quant_x, .{ .grid = .{ .x = @intCast(m) }, .block = .{ .x = 256 } }, s, &qa);
-+}
-+
-+/// R <= 16 FP8 Engram GEMM via the small-M QMMA.16832 kernel (quantizes X per row into xq/xs first).
-+pub fn qmmaSmall(k: *const Kernels, s: cuda.Stream, x: u64, x_rs: usize, w_packed: u64, y: u64, m: usize, n: usize, kdim: usize, y_rs: usize, xq: u64, xs: u64) !void {
-+    if (m == 0 or m > 16 or n == 0 or kdim == 0 or xq == 0 or xs == 0) return error.Unsupported;
-+    if ((kdim & 31) != 0) return error.Unsupported;
-+    try quantX(k, s, x, x_rs, xq, xs, m, kdim);
-+    const qm: QmmaArgs = .{
-+        .x_fp8 = xq,
-+        .x_scale = xs,
-+        .w_fp8 = w_packed,
-+        .w_scale = w_packed + std.mem.alignForward(usize, n * kdim, 256),
-+        .y = y,
-+        .m = @intCast(m),
-+        .n = @intCast(n),
-+        .k = @intCast(kdim),
-+        .y_rs = @intCast(y_rs),
-+    };
-+    var a: cuda.Args = .{};
-+    a.add(qm);
-+    try cuda.launch.launch(k.qmma_small, .{
-+        .grid = .{ .x = @intCast(((m + 15) / 16) * ((n + 127) / 128)) },
-+        .block = .{ .x = 128 },
-+        .shared = 27648,
-+    }, s, &a);
-+}
-+
-+/// R > 16 prefill: quantize X BF16 [m, k] into xq/xs (caller-owned scratch), then QMMA.16832 GEMM into y BF16 [m, n].
-+pub fn qmma(k: *const Kernels, s: cuda.Stream, x: u64, x_rs: usize, w_packed: u64, y: u64, m: usize, n: usize, kdim: usize, y_rs: usize, xq: u64, xs: u64) !void {
-+    if (m == 0 or n == 0 or kdim == 0 or xq == 0 or xs == 0) return error.Unsupported;
-+    if ((kdim & 31) != 0) return error.Unsupported;
-+    try quantX(k, s, x, x_rs, xq, xs, m, kdim);
 +
 +    const use_big = m > 128 and k.qmma_big != null;
 +    const qfn = if (use_big) k.qmma_big.? else k.qmma_mid;
@@ -991,7 +877,7 @@ index 0000000..495c39c
 +    try std.testing.expectEqual(@as(usize, 64), @sizeOf(QmmaArgs));
 +}
 diff --git a/zig/src/families/dsv41/ops.zig b/zig/src/families/dsv41/ops.zig
-index 333ccf1..c71591f 100644
+index 333ccf166..0164796b0 100644
 --- a/zig/src/families/dsv41/ops.zig
 +++ b/zig/src/families/dsv41/ops.zig
 @@ -7,6 +7,7 @@
@@ -1035,7 +921,7 @@ index 333ccf1..c71591f 100644
          o.pointwise.unload();
          o.movement.unload();
          o.family.unload();
-@@ -402,6 +411,17 @@ pub const Ops = struct {
+@@ -402,6 +411,14 @@ pub const Ops = struct {
          a.add(invalid);
          try go(o.gather, s, rows, 256, &a);
      }
@@ -1043,18 +929,15 @@ index 333ccf1..c71591f 100644
 +    /// 0088: FP8 Engram wkv GEMM (R<=16 streaming decode, R>16 QMMA.16832 prefill) into BF16 y.
 +    pub fn engramFp8Gemm(o: *const Ops, s: cuda.Stream, x: u64, w_packed: u64, y: u64, m: usize, n: usize, k: usize, x_rs: usize, y_rs: usize, xq: u64, xs: u64) !void {
 +        const kk = if (o.engram_fp8) |*kptr| kptr else return error.EngramFp8Unavailable;
-+        if (m <= 16) {
-+            if (kk.qmma_r != 0 and m >= kk.qmma_r and xq != 0 and xs != 0)
-+                return engram_fp8.qmmaSmall(kk, s, x, x_rs, w_packed, y, m, n, k, y_rs, xq, xs);
-+            return engram_fp8.decode(kk, s, x, w_packed, y, m, n, k, x_rs, y_rs);
-+        }
++        if (m <= 16) return engram_fp8.decode(kk, s, x, w_packed, y, m, n, k, x_rs, y_rs);
 +        return engram_fp8.qmma(kk, s, x, x_rs, w_packed, y, m, n, k, y_rs, xq, xs);
 +    }
++
  };
  
  test "launch geometry of the development launchers" {
 diff --git a/zig/src/families/dsv41/prompt.zig b/zig/src/families/dsv41/prompt.zig
-index 0573ac5..b200939 100644
+index 0573ac562..b200939e5 100644
 --- a/zig/src/families/dsv41/prompt.zig
 +++ b/zig/src/families/dsv41/prompt.zig
 @@ -316,6 +316,8 @@ pub const Chunk = struct {
@@ -1185,7 +1068,7 @@ index 0573ac5..b200939 100644
      const b = prompt_rows.denseOnGemm(u, e.gemm_rows);
      if (a != b) return false;
 diff --git a/zig/src/families/dsv41/round.zig b/zig/src/families/dsv41/round.zig
-index 12029f0..3996295 100644
+index 12029f057..3996295cb 100644
 --- a/zig/src/families/dsv41/round.zig
 +++ b/zig/src/families/dsv41/round.zig
 @@ -1326,8 +1326,8 @@ fn moe(e: *const Engine, rd: *Round, ch: *const Chunk, li: usize) !void {
@@ -1200,7 +1083,7 @@ index 12029f0..3996295 100644
  }
  
 diff --git a/zig/src/families/dsv41/weights.zig b/zig/src/families/dsv41/weights.zig
-index f499a7d..3c60ca7 100644
+index f499a7df7..3c60ca76a 100644
 --- a/zig/src/families/dsv41/weights.zig
 +++ b/zig/src/families/dsv41/weights.zig
 @@ -8,6 +8,7 @@ const plan = @import("plan.zig");

@@ -1,0 +1,158 @@
+diff --git a/zig/kernels/cuda/dsv41_ops.cu b/zig/kernels/cuda/dsv41_ops.cu
+index c808c6b..0186c44 100644
+--- a/zig/kernels/cuda/dsv41_ops.cu
++++ b/zig/kernels/cuda/dsv41_ops.cu
+@@ -19,6 +19,29 @@ extern "C" __global__ void tf_ds_add2_bf16_kernel(const float* g0, const float*
+          i += uint64_t(gridDim.x) * blockDim.x) output[i] = __float2bfloat16_rn(__fadd_rn(g0[i], g1[i]));
+ }
+ 
++// The same sum when each rank's partial is already bf16 (the Engram projection is rounded to bf16 before the
++// exchange): output[i] = bf16(float(g0[i]) + float(g1[i])) - the exact same bits as add2_bf16 on the widened values.
++extern "C" __global__ void tf_ds_add2_bf16_b16_kernel(const __nv_bfloat16* g0, const __nv_bfloat16* g1,
++                                                      __nv_bfloat16* output, uint64_t count) {
++    for (uint64_t i = uint64_t(blockIdx.x) * blockDim.x + threadIdx.x; i < count;
++         i += uint64_t(gridDim.x) * blockDim.x)
++        output[i] = __float2bfloat16_rn(__fadd_rn(__bfloat162float(g0[i]), __bfloat162float(g1[i])));
++}
++
++// The deduplicated gather sum from bf16 partials (same bits as tf_ds_add2_bf16_gather_kernel on widened values).
++extern "C" __global__ void tf_ds_add2_bf16_b16_gather_kernel(const __nv_bfloat16* g0, const __nv_bfloat16* g1,
++                                                             __nv_bfloat16* output, const long long* idx,
++                                                             int rows, int cols) {
++    const int r = blockIdx.x;
++    if (r >= rows) return;
++    const long long u = idx[r];
++    const __nv_bfloat16* a = g0 + u * (long long)cols;
++    const __nv_bfloat16* b = g1 + u * (long long)cols;
++    __nv_bfloat16* o = output + (long long)r * cols;
++    for (int i = threadIdx.x; i < cols; i += blockDim.x)
++        o[i] = __float2bfloat16_rn(__fadd_rn(__bfloat162float(a[i]), __bfloat162float(b[i])));
++}
++
+ // The same sum for deduplicated Engram rows, expanded to every chunk row: output[r, j] = bf16(g0[idx[r], j] +
+ // g1[idx[r], j]) (one fp32 add, rank order, the same bits as tf_ds_add2_bf16_kernel on each unique row). idx is the
+ // chunk's row_to_unique map (int64 [rows]), g0/g1 are [unique, cols] fp32 and output [rows, cols] bf16.
+diff --git a/zig/src/families/dsv41/ops.zig b/zig/src/families/dsv41/ops.zig
+index 0164796..f6bbe60 100644
+--- a/zig/src/families/dsv41/ops.zig
++++ b/zig/src/families/dsv41/ops.zig
+@@ -44,6 +44,8 @@ pub const Ops = struct {
+     f16_to_f32: cuda.Function,
+     add2_bf16: cuda.Function,
+     add2_bf16_gather: cuda.Function,
++    add2_bf16_b16: cuda.Function,
++    add2_bf16_b16_gather: cuda.Function,
+     topk_i64: cuda.Function,
+     topk_indices: cuda.Function,
+     scatter: cuda.Function,
+@@ -87,6 +89,8 @@ pub const Ops = struct {
+             .f16_to_f32 = try fm.function("tf_ds_f16_to_f32_kernel"),
+             .add2_bf16 = try fm.function("tf_ds_add2_bf16_kernel"),
+             .add2_bf16_gather = try fm.function("tf_ds_add2_bf16_gather_kernel"),
++            .add2_bf16_b16 = try fm.function("tf_ds_add2_bf16_b16_kernel"),
++            .add2_bf16_b16_gather = try fm.function("tf_ds_add2_bf16_b16_gather_kernel"),
+             .topk_i64 = try fm.function("tf_ds_topk_i64_kernel"),
+             .topk_indices = try fm.function("tf_ds_topk_indices_kernel"),
+             .scatter = try fm.function("tf_ds_scatter_rows_kernel"),
+@@ -167,6 +171,30 @@ pub const Ops = struct {
+         try cuda.launch.launch(o.add2_bf16_gather, .{ .grid = .{ .x = @intCast(rows) }, .block = .{ .x = 256 } }, s, &a);
+     }
+ 
++    /// Comm.sum of two ranks' bf16 partials: out = bf16(float(g0) + float(g1)), one fp32 add in rank order.
++    pub fn add2Bf16B16(o: *const Ops, s: cuda.Stream, g0: u64, g1: u64, out: u64, count: usize) !void {
++        if (count == 0) return;
++        var a: cuda.Args = .{};
++        a.add(g0);
++        a.add(g1);
++        a.add(out);
++        a.add(@as(u64, count));
++        try go(o.add2_bf16_b16, s, blocks(count, 256), 256, &a);
++    }
++
++    /// The deduplicated gather sum from bf16 partials: out[r, j] = bf16(float(g0[idx[r], j]) + float(g1[idx[r], j])).
++    pub fn add2Bf16B16Gather(o: *const Ops, s: cuda.Stream, g0: u64, g1: u64, out: u64, idx: u64, rows: usize, cols: usize) !void {
++        if (rows == 0 or cols == 0) return;
++        var a: cuda.Args = .{};
++        a.add(g0);
++        a.add(g1);
++        a.add(out);
++        a.add(idx);
++        a.add(@as(c_int, @intCast(rows)));
++        a.add(@as(c_int, @intCast(cols)));
++        try cuda.launch.launch(o.add2_bf16_b16_gather, .{ .grid = .{ .x = @intCast(rows) }, .block = .{ .x = 256 } }, s, &a);
++    }
++
+     /// keys.topk(k, sorted=False).values of unique int64 keys [rows, n] (row stride ks) into top [rows, k], the set in no
+     /// particular order (_topk_finish sorts the indices).
+     pub fn topkI64(o: *const Ops, s: cuda.Stream, keys: u64, ks: usize, rows: usize, n: usize, k: usize, top: u64) !void {
+diff --git a/zig/src/families/dsv41/prompt.zig b/zig/src/families/dsv41/prompt.zig
+index b200939..c0b4400 100644
+--- a/zig/src/families/dsv41/prompt.zig
++++ b/zig/src/families/dsv41/prompt.zig
+@@ -1867,6 +1867,11 @@ fn dedupProjectSafe(e: *const Engine, ew: weights.Linear, n: usize, u: usize) bo
+     return true;
+ }
+ 
++fn envIsOne(name: [:0]const u8) bool {
++    const v = std.c.getenv(name) orelse return false;
++    return std.mem.eql(u8, std.mem.span(v), "1");
++}
++
+ /// Layer li's Engram on the chunk (engram_apply, no image span), as _forward_k runs it before the attention mixes: a
+ /// pending MoE post into the streams first (hc_post), then the rows of each position's n-grams (hashed on the host from
+ /// `seq`, the whole sequence's ids so far; read from the tables; decoded to bf16 as Engram._decode does), their
+@@ -1897,6 +1902,9 @@ pub fn engramApply(e: *const Engine, ch: *Chunk, eh: *EngramHost, li: usize, seq
+     engramDedupPlan(eh.hasher, seq, ch.start, n, &plan);
+     const dedup_exchange = plan.active and e.two == null and e.world == 2 and e.comm.world == 2 and ch.vis != 0 and ch.gpos != 0;
+     const project_unique = dedup_exchange and dedupProjectSafe(e, ew, n, plan.u);
++    // TF_DS_ENGRAM_BF16_EXCH=1: the projection is bf16 before widening; exchange bf16 (half the bytes), same sum bits.
++    const bf16_exch = !project_unique and e.two == null and e.world == 2 and e.comm.world == 2 and
++        (ew.plain != 0 or ew.fp8 != 0) and envIsOne("TF_DS_ENGRAM_BF16_EXCH");
+     if (project_unique) {
+         engram_dedup.compactDecoded(&plan, rows, k, t.row_w);
+         try upload(e, ch.eb, rows.ptr, plan.u * ew.k * 2);
+@@ -1907,6 +1915,8 @@ pub fn engramApply(e: *const Engine, ch: *Chunk, eh: *EngramHost, li: usize, seq
+     if (project_unique) {
+         const slot = ch.ekg + @as(u64, e.comm.rank) * @as(u64, plan.u) * @as(u64, ew.n) * 4;
+         try mmRows(e, ch, plan.u, ew, ch.eb, ew.k, slot, .fp32, ew.n);
++    } else if (bf16_exch) {
++        try mm(e, ch, ew, ch.eb, ew.k, ch.plain_tmp, .bf16, ew.n);
+     } else {
+         try mm(e, ch, ew, ch.eb, ew.k, ch.ek, .fp32, ew.n);
+     }
+@@ -1921,6 +1931,14 @@ pub fn engramApply(e: *const Engine, ch: *Chunk, eh: *EngramHost, li: usize, seq
+         try upload(e, ch.vis, &idx_host, n * 8);
+         if (project_unique) {
+             try e.comm.allGatherInPlace(ch.ekg, plan.u * ew.n * 4, e.s);
++        } else if (bf16_exch) {
++            var src_host: [engram_dedup.max_rows]i64 = undefined;
++            for (0..plan.u) |u| src_host[u] = @intCast(plan.unique_src[u]);
++            try upload(e, ch.gpos, &src_host, plan.u * 8);
++            try fill(e, ch.invalid, 0, 4);
++            const slot = ch.ekg + @as(u64, e.comm.rank) * @as(u64, plan.u) * @as(u64, ew.n) * 2;
++            try e.ops.gatherRows(e.s, ch.plain_tmp, n, ch.gpos, slot, ew.n * 2, plan.u, ch.invalid);
++            try e.comm.allGatherInPlace(ch.ekg, plan.u * ew.n * 2, e.s);
+         } else {
+             var src_host: [engram_dedup.max_rows]i64 = undefined;
+             for (0..plan.u) |u| src_host[u] = @intCast(plan.unique_src[u]);
+@@ -1931,10 +1949,19 @@ pub fn engramApply(e: *const Engine, ch: *Chunk, eh: *EngramHost, li: usize, seq
+             try e.comm.allGatherInPlace(ch.ekg, plan.u * ew.n * 4, e.s);
+         }
+         if (prof) eh.p_x += lap(e, eh, &tq);
+-        try e.ops.add2Bf16Gather(e.s, ch.ekg, ch.ekg + @as(u64, plan.u) * @as(u64, ew.n) * 4, ch.kv, ch.vis, n, ew.n);
++        if (bf16_exch) {
++            try e.ops.add2Bf16B16Gather(e.s, ch.ekg, ch.ekg + @as(u64, plan.u) * @as(u64, ew.n) * 2, ch.kv, ch.vis, n, ew.n);
++        } else {
++            try e.ops.add2Bf16Gather(e.s, ch.ekg, ch.ekg + @as(u64, plan.u) * @as(u64, ew.n) * 4, ch.kv, ch.vis, n, ew.n);
++        }
+     } else if (psum) {
+         try e.two.?.engramSum(e, ch.ek, ch.ekg, ch.kv, n);
+         if (prof) eh.p_x += lap(e, eh, &tq);
++    } else if (bf16_exch) {
++        try e.comm.allGather(ch.plain_tmp, ch.ekg, n * ew.n, .bf16, e.s);
++        if (prof) eh.p_x += lap(e, eh, &tq);
++        if (e.world != 2) return notPorted(@src());
++        try e.ops.add2Bf16B16(e.s, ch.ekg, ch.ekg + n * en * 2, ch.kv, n * en);
+     } else {
+         if (e.two) |two| try two.quarters(e, ch.ek, ch.ekg, n, two.ew, 4) else try e.comm.allGather(ch.ek, ch.ekg, n * ew.n, .f32, e.s);
+         if (prof) eh.p_x += lap(e, eh, &tq);
