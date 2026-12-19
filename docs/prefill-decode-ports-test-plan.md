@@ -84,12 +84,14 @@ with production FP8 MoE/dense on. Expected on the validated pair:
 
 ## 3. Performance and memory
 
-Before every timed GPU test, size, or repetition wait for both Sparks' GPU temperatures to fall
-to <=60 C (or the user's threshold); record temperatures/waits. `tools/sparkdash_bench.py` has this
-built-in (`--max-temp-c 60`) and reproduces the sparkDash decode/prefill cells used for the README
-numbers (`--suite all`, 5 decode reps/cell, prefill 4K-256K with warmups/overhead calibration); use
-it when refreshing README tables. For quick engine A/Bs use `tools/bench.py` with a fresh cold salt
-per arm (prompt cache persists across restarts).
+Before every prefill/decode benchmark command, size, or repetition wait for both Sparks' GPU
+temperatures to fall to <=60 C (or the user's threshold); record temperatures/waits. This applies to
+all prefill/decode benchmark tools (`tools/bench.py --suite prefill|decode|multi`, custom scripts),
+not to correctness checks like `needle.py`/`exact.py`. `tools/sparkdash_bench.py` has this built-in
+(`--max-temp-c 60`) and reproduces the sparkDash decode/prefill cells used for the README numbers
+(`--suite all`, 5 decode reps/cell, prefill 4K-256K with warmups/overhead calibration); use it when
+refreshing README tables. For quick engine A/Bs use `tools/bench.py` with a fresh cold salt per arm
+(prompt cache persists across restarts).
 
 
 Cold prefill (fresh salt to avoid persisted prompt cache):
