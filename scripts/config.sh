@@ -191,8 +191,8 @@ REPLAY_FLOOR="${REPLAY_FLOOR:-1}"
 # source PR), opt-in: 0 (default) keeps the existing BF16 cuBLAS plain path. Engine TF_DS_ENGRAM_WKV_FP8, both ranks.
 ENGRAM_WKV_FP8="${ENGRAM_WKV_FP8:-${TF_DS_ENGRAM_WKV_FP8:-0}}"
 # CUDA_FUSE_DEC=1 (default): the Engram gate runs in the native CUDA kernel tf_ds_engram_gate instead of the kit's
-# Triton `_engram_gate`; 0 falls back to Triton. Bit-for-bit identical on the 1214 config (verified by the branch
-# test plan); engine TF_DS_CUDA_FUSE_DEC, both ranks.
+# Triton `_engram_gate`; 0 falls back to Triton. Intended bit-for-bit identical on the 1214 config (the branch test
+# plan verifies it on the pair); engine TF_DS_CUDA_FUSE_DEC, both ranks.
 CUDA_FUSE_DEC="${CUDA_FUSE_DEC:-${TF_DS_CUDA_FUSE_DEC:-1}}"
 # zig/patches/0005 (issue #3; pull request #5 by Coinupbtc): milliseconds a long prompt pass gives, between two of its chunks, to decode
 # rounds for the streams already live (and to their cancels): TF_DS_PREFILL_INTERLEAVE_MS, read by rank 0 only. 0: the pass runs to
