@@ -57,8 +57,8 @@ and a balanced strided indexer row split in the existing `TF_DS_IDX_SPLIT` path;
 pinned on in `.env.example`. `0086` (port of PR #277) keeps offered tools in the rendered prompt on
 `tool_choice: none` so the session prefix cache stays warm; `0087` (port of PR #262's parser recovery plus a
 lane-host test fix) recovers DSML invokes after aborted orphan parameter openers; `0088` (port of PR #263)
-adds opt-in FP8 Engram `wkv` (`ENGRAM_WKV_FP8=0` default) and the native CUDA Engram gate
-(`CUDA_FUSE_DEC=1` opt-in native gate; `0` default Triton), with the Spark build/test plan in
+adds FP8 Engram `wkv` (`ENGRAM_WKV_FP8=1` default; `0` keeps BF16), validated on the Spark pair
+with the build/test plan in
 [docs/prefill-decode-ports-test-plan.md](docs/prefill-decode-ports-test-plan.md) and the agent prompt in
 [AGENT.md](AGENT.md). Every code or patch change must pass the host test suite 100% before merge —
 see [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -148,7 +148,7 @@ Settings come from the environment, `scripts/local.sh` or `.env`; every setting 
 | `DRAFTS` | 1 | the checkpoint's DSpark draft blocks (drafted replies equal plain ones) |
 | `MODEL_ID` | `Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw` | model selector; set `Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw` for the earlier 1017 EAQ v1 pack — see [Switching between the two supported models](#switching-between-the-two-supported-models) |
 | `ENGRAM_PACKED` | 1 | `1`: per-rank packed Engram row shards (~94 GiB a Spark, one read per row); `0`: the original safetensors tables — see [Engram packing](docs/engram-pack.md) |
-| `ENGRAM_WKV_FP8`, `CUDA_FUSE_DEC` | 0, 1 | `0088`: `ENGRAM_WKV_FP8=1` opts into FP8 Engram `wkv` (lossy, cos ~0.9996); `CUDA_FUSE_DEC=1` opts into the bit-exact native CUDA Engram gate (default `0` uses Triton, measured faster on the pair) |
+| `ENGRAM_WKV_FP8` | 1 | `0088`: `1` (default) uses FP8 Engram `wkv` (lossy, cos ~0.9996; Spark prose/coding eval showed no regression, cold prefill +1.3-2.1%); `0` keeps the BF16 cuBLAS plain path |
 | `ABLIT` | 0 | `1` applies the Keys overlay ([abliterated mode](docs/abliterated.md)) |
 | `API_KEY` | 0 | `1` makes rank 0 require a key; the API is open on the network by default |
 | `HOST`, `PORT`, `SERVED_NAME` | 0.0.0.0, 8888, `DeepSeek-V4.1-Flash-1214` | |

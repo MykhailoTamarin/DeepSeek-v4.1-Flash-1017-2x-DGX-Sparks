@@ -330,23 +330,20 @@ detect_links() {
         self.assertEqual(sorted(self.launched()), ["head", "w1"], out)
         self.assertIn("is now LIVE", out)
 
-    def test_engram_fp8_and_gate_knobs_validated_and_forwarded(self):
-        for var in ["ENGRAM_WKV_FP8", "CUDA_FUSE_DEC"]:
-            for bad in ["2", "yes"]:
-                with self.subTest(var=var, bad=bad):
-                    code, out = self.run_script(["start.sh", "restart"], {"PREPARE": "0", var: bad})
-                    self.assertNotEqual(code, 0, out)
-                    self.assertIn(f"{var} is 0 or 1", out)
-                    self.assertEqual(self.launched(), [], out)
-        code, out = self.run_script(["start.sh", "restart"],
-                                    {"PREPARE": "0", "ENGRAM_WKV_FP8": "1", "CUDA_FUSE_DEC": "0"})
+    def test_engram_fp8_knob_validated_and_forwarded(self):
+        for bad in ["2", "yes"]:
+            with self.subTest(bad=bad):
+                code, out = self.run_script(["start.sh", "restart"], {"PREPARE": "0", "ENGRAM_WKV_FP8": bad})
+                self.assertNotEqual(code, 0, out)
+                self.assertIn("ENGRAM_WKV_FP8 is 0 or 1", out)
+                self.assertEqual(self.launched(), [], out)
+        code, out = self.run_script(["start.sh", "restart"], {"PREPARE": "0", "ENGRAM_WKV_FP8": "0"})
         self.assertEqual(code, 0, out)
         log = (self.sim / "docker.log").read_text()
         runs = [line for line in log.splitlines() if " docker run -d " in line]
         self.assertEqual(sorted(line.split()[0] for line in runs), ["head", "w1"], out)
         for line in runs:
-            self.assertIn("TF_DS_ENGRAM_WKV_FP8=1", line)
-            self.assertIn("TF_DS_CUDA_FUSE_DEC=0", line)
+            self.assertIn("TF_DS_ENGRAM_WKV_FP8=0", line)
 
     def test_graphs_with_a_pool_off_the_4096_grid_warns(self):
         # issues #65 and #63: a round's context bucket is capped at the pool, so a pool off the 4,096 grid gives the

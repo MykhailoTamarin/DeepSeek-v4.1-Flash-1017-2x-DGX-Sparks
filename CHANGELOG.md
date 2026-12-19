@@ -3,47 +3,47 @@
 ## 2026-12-19 — prefill/decode backports on `develop-1214` (`0086`–`0088`)
 
 Branch `perf/ds41-prefill-decode-ports` (from `develop-1214` at `e6cdc26`). The complete `0001`–`0088` series applies
-cleanly to a fresh `fbbc971` checkout; host `zig build test` passes **483/483** (`23/23 steps`).
+cleanly to a fresh `fbbc971` checkout; host `zig build test` passes **652/652** (`23/23 steps`) on the Spark pair.
 
 - **`zig/patches/0086-server-tool-choice-none-keep-prompt-tools.patch`** (port of TensorFold PR #277): `tool_choice: "none"`
   (OpenAI `"none"` and Anthropic `{"type":"none"}`) keeps offered tools in the rendered prompt so toggling `auto`/`none`
   keeps the session prefix cache warm, while `tool_specs.active` still hides tools from the reply. Adds
   `tool_specs.rendered`, `chat.Input.prompt_tools`/`renderedTools()`; prompt rendering, system-prefix length, `tools_json`,
   prompt byte estimate, `/tokenize` and Anthropic `countTokens` use rendered tools; host test in `tool_specs.zig`.
-  No switch; always on.
+  No switch; always on. Spark checks: `auto`/`none` prompt tokens equal 5876; repeated `none` cached 4096 tokens.
 - **`zig/patches/0087-dsv41-dsml-orphan-param-recovery.patch`** (port of TensorFold PR #262 parser recovery + lane-host test
   fix): whole and streaming DSML parsers skip self-aborted orphan parameter openers (`<｜DSML｜ parameter name<|/dev/null>`,
   no `="`) when valid parameters follow and reject/hold an invoke whose only opener is an orphan, for both DSML spellings;
-  tests in `tool_parse_test.zig` and `tool_stream.zig`. Also fixes the prefill-interleave slice test in `lane_host.zig`
-  (records `w.host.core.steps` instead of the fake backend's `w.target.rounds`) so the host suite stays green. No switch;
+  tests in `tool_parse_test.zig` and `tool_stream.zig`. Includes the live streaming fix: `nextParamOrOrphan` waits when
+  `limit == null` and no opener is visible yet, avoiding a null-unwrap panic in `tool_stream.zig`. Also fixes the
+  prefill-interleave slice test in `lane_host.zig` (records `w.host.core.steps` instead of `w.target.rounds`). No switch;
   always on. PR #262's kernel optimizations (`router_gemv`, `x3ld_epi`, `top_k` Markov) are not ported because those
   kernels are absent from the develop-1214 kit/Triton engine.
-- **`zig/patches/0088-dsv41-engram-fp8-and-native-cuda.patch`** (port of TensorFold PR #263 / main `0114`): new
+- **`zig/patches/0088-dsv41-engram-fp8.patch`** (port of TensorFold PR #263 / main `0114`): new
   `zig/kernels/cuda/engram_fp8.cu` + `zig/src/families/dsv41/engram_fp8.zig` add a load-time BF16→E4M3 + per-row FP32
-  scale quantizer for `.engram.wkv.weight`, streaming FP8 decode kernels (`R <= 16`), dynamic-X quantizer + QMMA.16832
-  prefill kernels (`R > 16`), and the native CUDA Engram gate `tf_ds_engram_gate` (adapted from main's
-  `dsv41_engram_fuse_dec` to separate input/output pointers and `clamp = 0.0f`) replacing Triton `_engram_gate` on
-  supported shapes in `prompt.engramApply`/`round.stretch`, with Triton fallback. Wired through `ops.engramFp8Gemm`/
-  `engramGate`, `prompt.zig` scratch `engram_xq/xs`, grouped/mmRows/groupedRotated/dedup/linearBytes, `weights.zig`
-  upload quantization, `build/cuda.zig` and `src/cuda/kernels.zig`. `ENGRAM_WKV_FP8=0` default keeps the BF16 cuBLAS
-  plain path (`1` is opt-in and lossy, source PR cos ~0.9996); `CUDA_FUSE_DEC=1` default runs the native gate (`0`
-  falls back to Triton). PR #263's `x3seg.rot_in`/`router_group_rot` have no develop-1214 counterpart and are not
-  ported; PR #257 selective experiments are not implemented.
-- **Recipe**: `scripts/config.sh` adds `ENGRAM_WKV_FP8` (default `0`) and `CUDA_FUSE_DEC` (default `1`), mapped to
-  `TF_DS_ENGRAM_WKV_FP8` / `TF_DS_CUDA_FUSE_DEC`; `start.sh` validates both as `0`/`1` and forwards them to both ranks;
-  `.env.example`, `docs/configuration.md`, `README.md` and `zig/patches/README.md` document them. Added
-  `docs/prefill-decode-ports.md`, the Spark checklist `docs/prefill-decode-ports-test-plan.md`, and the autonomous agent
-  prompt `AGENT.md`.
-- **Not compiled here:** the authoring Pi has no nvcc/GPU, so `0088`'s CUDA source has not been compiled or run on a
-  Spark; host tests pass. The Spark agent must build the image, verify the native gate is bit-exact against Triton
-  (`CUDA_FUSE_DEC=1` vs `0`), test opt-in FP8 Engram `wkv`, run `exact`/`validate`/`toolcheck`/`needle`,
-  drafted-vs-plain parity and prefill/decode A/Bs, and fix the `0088` patch autonomously if nvcc/runtime reports a
-  problem.
+  scale quantizer for `.engram.wkv.weight`, streaming FP8 decode kernels (`R <= 16`), and dynamic-X quantizer + QMMA.16832
+  prefill kernels (`R > 16`), wired through `ops.engramFp8Gemm`, `prompt.zig` scratch `engram_xq/xs`,
+  grouped/`mmRows`/`groupedRotated`/`dedupProjectSafe`/`linearBytes`, `weights.zig` upload quantization,
+  `build/cuda.zig` and `src/cuda/kernels.zig`. `ENGRAM_WKV_FP8=1` is now the default (lossy, source PR cos ~0.9996; 0 keeps
+  the BF16 cuBLAS plain path). The native CUDA Engram gate was compiled and proven bit-exact against Triton, but measured
+  1.4–3.1% slower cold prefill and slower multi-stream decode on the Spark pair, so it and the `CUDA_FUSE_DEC` knob were
+  removed; the kit's Triton `_engram_gate` remains. PR #263's `x3seg.rot_in`/`router_group_rot` have no develop-1214
+  counterpart and are not ported; PR #257 selective experiments are not implemented.
+- **Recipe and config**: `scripts/config.sh` adds `ENGRAM_WKV_FP8` (default `1`), mapped to `TF_DS_ENGRAM_WKV_FP8`;
+  `start.sh` validates it as `0`/`1` and forwards it to both ranks; `.env.example` and the Spark `.env` set
+  `ENGRAM_WKV_FP8=1`. `README.md`, `docs/configuration.md`, `docs/prefill-decode-ports.md`, `zig/patches/README.md`,
+  `docs/prefill-decode-ports-test-plan.md` and `tools/validate.py` updated; `tools/validate.py` now sends the API key from
+  `API_KEY`/`API_KEY_FILE`.
+- **Spark validation (2026-12-19)**: final image `tensorfold-dsv41:exl3-tp2-08d56e64eded` built, copied to the worker and
+  started; smoke, `validate.py`, `toolcheck.py`, `needle.py`, streaming tool calls, `tool_choice: none`, and host tests pass.
+  Prose/coding A/B (25 non-thinking tasks + 10 thinking-on tasks, production FP8 MoE/dense on): FP8 Engram 16/16 coding,
+  23/25 total, 10/10 thinking-on, no regression vs `ENGRAM_WKV_FP8=0`; 8/25 non-thinking responses differed textually,
+  mostly prose wording. Cold prefill **+1.3–2.1%** tok/s and TTFT −1.3 to −2.0% vs Triton-gate default; single decode
+  +2.8%, multi-stream mixed (x2 −6.4%, x4 −12.7%), errors 0. Receipts under `runs/prefill-decode-ports/`.
 - **Recipe tests:** `scripts/test_scripts.py` (35 tests) and `tools/test_pool_settings.py` (2 tests) pass, including
-  validation and both-rank forwarding of `ENGRAM_WKV_FP8`/`CUDA_FUSE_DEC`; the other Python recipe tests pass except
+  validation and both-rank forwarding of `ENGRAM_WKV_FP8`; the other Python recipe tests pass except
   `scripts/test_ablit_stock_dtypes.py`, which needs torch/safetensors in the serving image (not installed on the Pi).
-  The locale test now picks an installed UTF-8 locale (`en_US.UTF-8` is absent on this Pi), and
-  `tools/test_pool_settings.py`'s env includes the current config knobs.
+  The locale test picks an installed UTF-8 locale (`en_US.UTF-8` is absent on this Pi).
 
 ## 2026-12-17 — ds41-fast Engram dedup and strided indexer split (`0084-ds41-prefill-ports`)
 

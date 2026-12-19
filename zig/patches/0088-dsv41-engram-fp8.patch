@@ -1,21 +1,21 @@
 diff --git a/zig/build/cuda.zig b/zig/build/cuda.zig
-index 37b46e5..a5200a4 100644
+index 37b46e555..3a6789b16 100644
 --- a/zig/build/cuda.zig
 +++ b/zig/build/cuda.zig
 @@ -35,6 +35,7 @@ const kernels = [_]Kernel{
      .{ .name = "dsv41_rdma", .src = "dsv41/rdma_gather", .flags = &.{"-O3"} }, // ours: the decode gathers' RDMA kernel pair
      .{ .name = "moe_prefill_fp8", .flags = &.{"-O3"} }, // ours: the FP8 E4M3 routed-MoE prefill (TF_DS_MOE_PREFILL_FP8)
      .{ .name = "dense_fp8", .flags = &.{"-O3"} }, // ours: the FP8 E4M3 dense MLA projections (TF_DS_LINEAR_FP8)
-+    .{ .name = "engram_fp8", .flags = &.{"-O3"} }, // ours: FP8 Engram wkv + native CUDA Engram gate (0088 / #263)
++    .{ .name = "engram_fp8", .flags = &.{"-O3"} }, // ours: FP8 Engram wkv (0088 / #263)
      .{ .name = "dsv41_port", .flags = torch_ops, .opt_in = true }, // ours: the GLM port's spill block staging (port_kernels.zig; fetch/select/union are dsv41_shard)
  };
  
 diff --git a/zig/kernels/cuda/engram_fp8.cu b/zig/kernels/cuda/engram_fp8.cu
 new file mode 100644
-index 0000000..6e57163
+index 000000000..1d175041c
 --- /dev/null
 +++ b/zig/kernels/cuda/engram_fp8.cu
-@@ -0,0 +1,901 @@
+@@ -0,0 +1,664 @@
 +// 0114a (TF_DSV41_ENGRAM_WKV_FP8): FP8 E4M3 + per-row FP32 scale acceleration for L{1,14}.engram.wkv on sm_89+ / sm_121.
 +// - Load-time GPU quantizer: BF16 W [N, K] -> plain row-major E4M3 W_fp8 [N, K] + FP32 scale [N].
 +// - Decode (R = 1..16): software-pipelined L2::evict_first 128-bit streaming GEMV/GEMM with SMEM-cached FP32 X [R, BK].
@@ -680,267 +680,29 @@ index 0000000..6e57163
 +tf_ds_engram_fp8_qmma_big(const dsv41_engram_fp8::QmmaArgs p) {
 +    dsv41_engram_fp8::qmma_body<dsv41_engram_fp8::QmmaBig>(p);
 +}
-+
-+// -- Native sm_121 Engram gate (ported from TensorFold 0114b CUDA fuse_dec; TF_DS_CUDA_FUSE_DEC) --
-+__device__ __forceinline__ uint4 ef_ld_evict_last128(const void* p) {
-+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
-+    uint64_t pol;
-+    asm volatile("createpolicy.fractional.L2::evict_last.b64 %0, 1.0;\n" : "=l"(pol));
-+    uint4 r;
-+    asm volatile("ld.global.L2::cache_hint.v4.u32 {%0, %1, %2, %3}, [%4], %5;\n"
-+                 : "=r"(r.x), "=r"(r.y), "=r"(r.z), "=r"(r.w)
-+                 : "l"(p), "l"(pol) : "memory");
-+    return r;
-+#else
-+    return *reinterpret_cast<const uint4*>(p);
-+#endif
-+}
-+
-+__device__ __forceinline__ uint4 ef_ld_evict_first128(const void* p) {
-+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
-+    uint64_t pol;
-+    asm volatile("createpolicy.fractional.L2::evict_first.b64 %0, 1.0;\n" : "=l"(pol));
-+    uint4 r;
-+    asm volatile("ld.global.L1::no_allocate.L2::cache_hint.v4.u32 {%0, %1, %2, %3}, [%4], %5;\n"
-+                 : "=r"(r.x), "=r"(r.y), "=r"(r.z), "=r"(r.w)
-+                 : "l"(p), "l"(pol) : "memory");
-+    return r;
-+#else
-+    return *reinterpret_cast<const uint4*>(p);
-+#endif
-+}
-+
-+__device__ __forceinline__ uint4 ef_ld_nc_evict_first128(const void* p) {
-+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
-+    uint64_t pol;
-+    asm volatile("createpolicy.fractional.L2::evict_first.b64 %0, 1.0;\n" : "=l"(pol));
-+    uint4 r;
-+    asm volatile("ld.global.nc.L1::no_allocate.L2::cache_hint.v4.u32 {%0, %1, %2, %3}, [%4], %5;\n"
-+                 : "=r"(r.x), "=r"(r.y), "=r"(r.z), "=r"(r.w)
-+                 : "l"(p), "l"(pol));
-+    return r;
-+#else
-+    return __ldg(reinterpret_cast<const uint4*>(p));
-+#endif
-+}
-+
-+__device__ __forceinline__ uint4 ef_ld128(const void* p) {
-+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
-+    uint4 r;
-+    asm volatile("ld.global.v4.u32 {%0, %1, %2, %3}, [%4];\n"
-+                 : "=r"(r.x), "=r"(r.y), "=r"(r.z), "=r"(r.w)
-+                 : "l"(p) : "memory");
-+    return r;
-+#else
-+    return *reinterpret_cast<const uint4*>(p);
-+#endif
-+}
-+
-+__device__ __forceinline__ void ef_st_evict_last128(void* p, uint4 v) {
-+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
-+    uint64_t pol;
-+    asm volatile("createpolicy.fractional.L2::evict_last.b64 %0, 1.0;\n" : "=l"(pol));
-+    asm volatile("st.global.L2::cache_hint.v4.u32 [%0], {%1, %2, %3, %4}, %5;\n"
-+                 :: "l"(p), "r"(v.x), "r"(v.y), "r"(v.z), "r"(v.w), "l"(pol) : "memory");
-+#else
-+    *reinterpret_cast<uint4*>(p) = v;
-+#endif
-+}
-+
-+__device__ __forceinline__ void ef_widen8(uint4 v, float (&f)[8]) {
-+    f[0] = __uint_as_float(v.x << 16); f[1] = __uint_as_float(v.x & 0xffff0000u);
-+    f[2] = __uint_as_float(v.y << 16); f[3] = __uint_as_float(v.y & 0xffff0000u);
-+    f[4] = __uint_as_float(v.z << 16); f[5] = __uint_as_float(v.z & 0xffff0000u);
-+    f[6] = __uint_as_float(v.w << 16); f[7] = __uint_as_float(v.w & 0xffff0000u);
-+}
-+
-+__device__ __forceinline__ uint32_t ef_bfbits(float x) {
-+    unsigned short h;
-+    asm("cvt.rn.bf16.f32 %0, %1;" : "=h"(h) : "f"(x));
-+    return h;
-+}
-+
-+__device__ __forceinline__ uint4 ef_pack8(const float (&f)[8]) {
-+    return make_uint4(ef_bfbits(f[0]) | (ef_bfbits(f[1]) << 16),
-+                      ef_bfbits(f[2]) | (ef_bfbits(f[3]) << 16),
-+                      ef_bfbits(f[4]) | (ef_bfbits(f[5]) << 16),
-+                      ef_bfbits(f[6]) | (ef_bfbits(f[7]) << 16));
-+}
-+
-+__device__ __forceinline__ float ef_max_noftz(float a, float b) {
-+    float y;
-+    asm("max.f32 %0, %1, %2;" : "=f"(y) : "f"(a), "f"(b));
-+    return y;
-+}
-+
-+__device__ __forceinline__ float ef_ex2_approx(float x) {
-+    float y;
-+    asm("ex2.approx.f32 %0, %1;" : "=f"(y) : "f"(x));
-+    return y;
-+}
-+
-+__device__ __forceinline__ float ef_div_full(float a, float b) {
-+    float y;
-+    asm("div.full.f32 %0, %1, %2;" : "=f"(y) : "f"(a), "f"(b));
-+    return y;
-+}
-+
-+__device__ __forceinline__ float ef_sqrt_approx(float x) {
-+    float y;
-+    asm("sqrt.approx.f32 %0, %1;" : "=f"(y) : "f"(x));
-+    return y;
-+}
-+
-+__device__ __forceinline__ float ef_rcp_approx(float x) {
-+    float y;
-+    asm("rcp.approx.f32 %0, %1;" : "=f"(y) : "f"(x));
-+    return y;
-+}
-+
-+// grid = (4, R, 1), block = (128, 1, 1): 1 CTA per (stream h = 0..3, row r = 0..R-1).
-+// Bit-for-bit identical to Triton kernels.py::_engram_gate on sm_121:
-+// - 128 threads, each owns 8 contiguous columns of every 1024-wide chunk;
-+// - per-element accumulation across chunks uses FMA for h*h, k*k and (h*w)*k -> sd as Triton does;
-+// - per-thread 8-lane reduction is ascending left-associative; warp reduction is SHFL.BFLY 16,8,4,2,1;
-+// - cross-warp reduction is (warp0 + warp2) + (warp1 + warp3);
-+// - scalar math uses the same 1/D + eps FMA, sqrt.approx/rcp.approx, 1e-6 clamp,
-+//   exp2 underflow guard, sigmoid rcp and fused output FMA as the Triton AOT SASS.
-+extern "C" __global__ void __launch_bounds__(128)
-+tf_ds_engram_gate(const uint16_t* __restrict__ X, long long x_stride,
-+                  const uint16_t* __restrict__ KV, long long kv_stride,
-+                  const float* __restrict__ QK,
-+                  uint16_t* __restrict__ OUT, long long out_stride,
-+                  int R, int D,
-+                  float eps, float clamp, float sqrt_d) {
-+    const int h = (int)blockIdx.x;
-+    const int r = (int)blockIdx.y;
-+    if (h >= 4 || r >= R || D <= 0) return;
-+
-+    const int tid = (int)threadIdx.x;
-+    const int warp = tid >> 5;
-+    const int lane = tid & 31;
-+
-+    const uint16_t* x_rh = X + (size_t)r * (size_t)x_stride + (size_t)h * (size_t)D;
-+    const uint16_t* k_rh = KV + (size_t)r * (size_t)kv_stride + (size_t)h * (size_t)D;
-+    const uint16_t* v_r = KV + (size_t)r * (size_t)kv_stride + 4ull * (size_t)D;
-+    const float* q_h = QK + (size_t)h * (size_t)D;
-+    uint16_t* out_rh = OUT + (size_t)r * (size_t)out_stride + (size_t)h * (size_t)D;
-+
-+    float shv[8], skv[8], sdv[8];
-+#pragma unroll
-+    for (int i = 0; i < 8; ++i) { shv[i] = 0.0f; skv[i] = 0.0f; sdv[i] = 0.0f; }
-+
-+    const int NT = (D + 1023) >> 10;
-+    for (int t = 0; t < NT; ++t) {
-+        const int col = t * 1024 + tid * 8;
-+        if (col < D) {
-+            const uint4 xv = ef_ld_evict_last128(x_rh + col);
-+            const uint4 kv = ef_ld_evict_first128(k_rh + col);
-+            const uint4 q0 = ef_ld_nc_evict_first128(q_h + col);
-+            const uint4 q1 = ef_ld_nc_evict_first128(q_h + col + 4);
-+            float xf[8], kf[8], qf[8];
-+            ef_widen8(xv, xf);
-+            ef_widen8(kv, kf);
-+            qf[0] = __uint_as_float(q0.x); qf[1] = __uint_as_float(q0.y);
-+            qf[2] = __uint_as_float(q0.z); qf[3] = __uint_as_float(q0.w);
-+            qf[4] = __uint_as_float(q1.x); qf[5] = __uint_as_float(q1.y);
-+            qf[6] = __uint_as_float(q1.z); qf[7] = __uint_as_float(q1.w);
-+#pragma unroll
-+            for (int i = 0; i < 8; ++i) {
-+                const float hw = __fmul_rn(xf[i], qf[i]);
-+                shv[i] = __fmaf_rn(xf[i], xf[i], shv[i]);
-+                skv[i] = __fmaf_rn(kf[i], kf[i], skv[i]);
-+                sdv[i] = __fmaf_rn(kf[i], hw, sdv[i]);
-+            }
-+        }
-+    }
-+
-+    float sh = shv[0], sk = skv[0], sd = sdv[0];
-+#pragma unroll
-+    for (int i = 1; i < 8; ++i) {
-+        sh = __fadd_rn(sh, shv[i]);
-+        sk = __fadd_rn(sk, skv[i]);
-+        sd = __fadd_rn(sd, sdv[i]);
-+    }
-+    for (int off = 16; off > 0; off >>= 1) {
-+        sh = __fadd_rn(sh, __shfl_xor_sync(0xffffffffu, sh, off));
-+        sk = __fadd_rn(sk, __shfl_xor_sync(0xffffffffu, sk, off));
-+        sd = __fadd_rn(sd, __shfl_xor_sync(0xffffffffu, sd, off));
-+    }
-+    __shared__ float sh_w[4], sk_w[4], sd_w[4];
-+    if (lane == 0) {
-+        sh_w[warp] = sh;
-+        sk_w[warp] = sk;
-+        sd_w[warp] = sd;
-+    }
-+    __syncthreads();
-+    const float sh_total = __fadd_rn(__fadd_rn(sh_w[0], sh_w[2]), __fadd_rn(sh_w[1], sh_w[3]));
-+    const float sk_total = __fadd_rn(__fadd_rn(sk_w[0], sk_w[2]), __fadd_rn(sk_w[1], sk_w[3]));
-+    const float sd_total = __fadd_rn(__fadd_rn(sd_w[0], sd_w[2]), __fadd_rn(sd_w[1], sd_w[3]));
-+
-+    const float inv_d = (float)(1.0 / (double)D);
-+    const float inv_sqrt_d = (float)(1.0 / sqrt((double)D));
-+    (void)sqrt_d;
-+    const float sx = __fmaf_rn(sh_total, inv_d, eps);
-+    const float skk = __fmaf_rn(sk_total, inv_d, eps);
-+    const float rxn = ef_rcp_approx(ef_sqrt_approx(sx));
-+    const float rkn = ef_rcp_approx(ef_sqrt_approx(skk));
-+    const float dot = __fmul_rn(__fmul_rn(__fmul_rn(rxn, rkn), sd_total), inv_sqrt_d);
-+    const float mag = ef_sqrt_approx(ef_max_noftz(fabsf(dot), clamp));
-+    const float neg_sg = (dot < 0.0f) ? mag : -mag;
-+    const float xarg = __fmul_rn(neg_sg, 1.4426950408889634f);
-+    float ex = ef_ex2_approx(xarg);
-+    if (!(xarg >= -126.0f)) {
-+        const float half_arg = __fmul_rn(xarg, 0.5f);
-+        ex = ef_ex2_approx(half_arg);
-+        ex = __fmul_rn(ex, ex);
-+    }
-+    const float denom = __fadd_rn(ex, 1.0f);
-+    float gate;
-+    if (denom > 0x1p126f) {
-+        gate = __fmul_rn(ef_rcp_approx(__fmul_rn(denom, 0.25f)), 0.25f);
-+    } else {
-+        gate = ef_rcp_approx(denom);
-+    }
-+
-+    for (int t = 0; t < NT; ++t) {
-+        const int col = t * 1024 + tid * 8;
-+        if (col < D) {
-+            const uint4 xv = ef_ld_evict_last128(x_rh + col);
-+            const uint4 vv = ef_ld128(v_r + col);
-+            float xf[8], vf[8], yf[8];
-+            ef_widen8(xv, xf);
-+            ef_widen8(vv, vf);
-+#pragma unroll
-+            for (int i = 0; i < 8; ++i) yf[i] = __fmaf_rn(gate, vf[i], xf[i]);
-+            ef_st_evict_last128(out_rh + col, ef_pack8(yf));
-+        }
-+    }
-+}
 diff --git a/zig/src/cuda/kernels.zig b/zig/src/cuda/kernels.zig
-index c5feadf..bdfb1ba 100644
+index c5feadf55..f8490b049 100644
 --- a/zig/src/cuda/kernels.zig
 +++ b/zig/src/cuda/kernels.zig
 @@ -37,6 +37,8 @@ pub const dsv41_rdma: []const u8 = if (available) &Blob("fatbin_dsv41_rdma").byt
  pub const moe_prefill_fp8: []const u8 = if (available) &Blob("fatbin_moe_prefill_fp8").bytes else &.{};
  /// The FP8 E4M3 dense MLA projections (dense_fp8.cu; TF_DS_LINEAR_FP8, default off).
  pub const dense_fp8: []const u8 = if (available) &Blob("fatbin_dense_fp8").bytes else &.{};
-+/// FP8 Engram wkv + native CUDA Engram gate (engram_fp8.cu; TF_DS_ENGRAM_WKV_FP8 / TF_DS_CUDA_FUSE_DEC).
++/// FP8 Engram wkv (engram_fp8.cu; TF_DS_ENGRAM_WKV_FP8).
 +pub const engram_fp8: []const u8 = if (available) &Blob("fatbin_engram_fp8").bytes else &.{};
  /// The GLM port's spill block staging (dsv41_port.cu; families/dsv41/port_kernels.zig). Opt in: embedded only by a
  /// build with -Dport_kernels, else empty (Port.load: error.NoPortKernels).
  pub const dsv41_port: []const u8 = if (available and options.has_dsv41_port) &Blob("fatbin_dsv41_port").bytes else &.{};
 diff --git a/zig/src/families/dsv41/engram_fp8.zig b/zig/src/families/dsv41/engram_fp8.zig
 new file mode 100644
-index 0000000..851bd49
+index 000000000..27610eca5
 --- /dev/null
 +++ b/zig/src/families/dsv41/engram_fp8.zig
-@@ -0,0 +1,209 @@
-+//! 0088: native CUDA Engram FP8 wkv + bit-exact native Engram gate (port of TensorFold main #263 / 0114).
-+//! - TF_DS_ENGRAM_WKV_FP8=1 (opt-in, default 0): L{1,14}.engram.wkv is quantized on upload to FP8 E4M3 + per-row FP32
+@@ -0,0 +1,177 @@
++//! 0088: native CUDA FP8 Engram wkv (port of TensorFold main #263 / 0114).
++//! - TF_DS_ENGRAM_WKV_FP8=1 (recipe default): L{1,14}.engram.wkv is quantized on upload to FP8 E4M3 + per-row FP32
 +//!   scale and computed with streaming decode (R<=16) or QMMA.16832 prefill (R>16) kernels (engram_fp8.cu).
-+//! - TF_DS_CUDA_FUSE_DEC (default 1, 0 disables): native sm_121 CUDA engram gate (tf_ds_engram_gate) replacing the
-+//!   Triton `_engram_gate` launch; bit-for-bit identical to it on the 1214 config.
++//! - TF_DS_ENGRAM_WKV_FP8=0 keeps the BF16 cuBLAS plain path.
 +const std = @import("std");
 +const cuda = @import("cuda");
 +
@@ -980,15 +742,9 @@ index 0000000..851bd49
 +    return std.mem.eql(u8, std.mem.span(v), want);
 +}
 +
-+/// TF_DS_ENGRAM_WKV_FP8=1 opts into FP8 engram.wkv (default off; BF16 path unchanged).
++/// TF_DS_ENGRAM_WKV_FP8=1 enables FP8 engram.wkv (recipe default; 0 keeps the BF16 path).
 +pub fn enabled() bool {
 +    return envIs("TF_DS_ENGRAM_WKV_FP8", "1");
-+}
-+
-+/// TF_DS_CUDA_FUSE_DEC: unset or 1 keeps the native CUDA engram gate; 0 falls back to Triton `_engram_gate`.
-+pub fn gateEnabled() bool {
-+    const v = std.c.getenv("TF_DS_CUDA_FUSE_DEC") orelse return true;
-+    return !std.mem.eql(u8, std.mem.span(v), "0");
 +}
 +
 +/// Packed layout of an FP8 weight [rows, cols]: E4M3 bytes (rows*cols, 256-aligned) then FP32 row scales [rows].
@@ -1009,7 +765,6 @@ index 0000000..851bd49
 +    decode_r16: cuda.Function,
 +    qmma_mid: cuda.Function,
 +    qmma_big: ?cuda.Function = null,
-+    gate: ?cuda.Function = null,
 +
 +    pub fn load(d: *const cuda.Driver, image: []const u8) !Kernels {
 +        var m = try cuda.Module.load(d, image);
@@ -1027,7 +782,6 @@ index 0000000..851bd49
 +            .decode_r16 = try m.function("tf_ds_engram_fp8_decode_r16"),
 +            .qmma_mid = try m.function("tf_ds_engram_fp8_qmma_mid"),
 +            .qmma_big = m.function("tf_ds_engram_fp8_qmma_big") catch null,
-+            .gate = m.function("tf_ds_engram_gate") catch null,
 +        };
 +    }
 +
@@ -1116,29 +870,6 @@ index 0000000..851bd49
 +    }, s, &a);
 +}
 +
-+/// Native CUDA Engram gate: h [R, 4, D] BF16 + kv [R, 5D] BF16 + qk [4, D] FP32 -> out [R, 4, D] BF16.
-+pub fn gate(k: *const Kernels, s: cuda.Stream, x: u64, x_stride: usize, kv: u64, kv_stride: usize, qk: u64, out: u64, out_stride: usize, rows: usize, d: usize, eps: f32) !bool {
-+    if (!gateEnabled()) return false;
-+    const f = k.gate orelse return false;
-+    if (rows == 0 or d == 0 or (d & 7) != 0) return false;
-+    const sqrt_d: f32 = @floatCast(@sqrt(@as(f64, @floatFromInt(d))));
-+    var a: cuda.Args = .{};
-+    a.add(x);
-+    a.add(@as(i64, @intCast(x_stride)));
-+    a.add(kv);
-+    a.add(@as(i64, @intCast(kv_stride)));
-+    a.add(qk);
-+    a.add(out);
-+    a.add(@as(i64, @intCast(out_stride)));
-+    a.add(@as(c_int, @intCast(rows)));
-+    a.add(@as(c_int, @intCast(d)));
-+    a.add(eps);
-+    a.add(@as(f32, 1e-6)); // clamp (Triton tl.maximum(abs(dot), 1e-6))
-+    a.add(sqrt_d);
-+    try cuda.launch.launch(f, .{ .grid = .{ .x = 4, .y = @intCast(rows), .z = 1 }, .block = .{ .x = 128 } }, s, &a);
-+    return true;
-+}
-+
 +test "engram fp8 packed layout and env defaults" {
 +    try std.testing.expectEqual(@as(usize, 256 + 2 * 4), packedBytes(2, 128));
 +    try std.testing.expectEqual(@as(usize, 256 + 4), packedBytes(1, 4));
@@ -1146,7 +877,7 @@ index 0000000..851bd49
 +    try std.testing.expectEqual(@as(usize, 64), @sizeOf(QmmaArgs));
 +}
 diff --git a/zig/src/families/dsv41/ops.zig b/zig/src/families/dsv41/ops.zig
-index 333ccf1..13a36af 100644
+index 333ccf166..0164796b0 100644
 --- a/zig/src/families/dsv41/ops.zig
 +++ b/zig/src/families/dsv41/ops.zig
 @@ -7,6 +7,7 @@
@@ -1161,7 +892,7 @@ index 333ccf1..13a36af 100644
      prune_fn: ?cuda.Function = null, // looked up only when the switch is on
      keyed_noise: ?cuda.Function = null, // TF_DS_T26_KEYED_DRAFT, looked up only when on
      draw_rows: ?cuda.Function = null, // TF_DS_T27_DEVICE_DRAW, looked up only when on
-+    engram_fp8: ?engram_fp8.Kernels = null, // 0088: FP8 Engram wkv + native CUDA Engram gate (#263)
++    engram_fp8: ?engram_fp8.Kernels = null, // 0088: FP8 Engram wkv (#263)
  
      /// The three images (cuda.kernels.torch_pointwise, torch_movement and dsv41_ops, or the fatbins' bytes).
      pub fn load(d: *const cuda.Driver, pointwise: []const u8, movement: []const u8, family: []const u8) !Ops {
@@ -1190,7 +921,7 @@ index 333ccf1..13a36af 100644
          o.pointwise.unload();
          o.movement.unload();
          o.family.unload();
-@@ -402,6 +411,19 @@ pub const Ops = struct {
+@@ -402,6 +411,14 @@ pub const Ops = struct {
          a.add(invalid);
          try go(o.gather, s, rows, 256, &a);
      }
@@ -1202,16 +933,11 @@ index 333ccf1..13a36af 100644
 +        return engram_fp8.qmma(kk, s, x, x_rs, w_packed, y, m, n, k, y_rs, xq, xs);
 +    }
 +
-+    /// 0088: native CUDA Engram gate; false when the kernel image / switch is absent (caller runs Triton).
-+    pub fn engramGate(o: *const Ops, s: cuda.Stream, x: u64, x_stride: usize, kv: u64, kv_stride: usize, qk: u64, out: u64, out_stride: usize, rows: usize, d: usize, eps: f32) !bool {
-+        const kk = if (o.engram_fp8) |*kptr| kptr else return false;
-+        return engram_fp8.gate(kk, s, x, x_stride, kv, kv_stride, qk, out, out_stride, rows, d, eps);
-+    }
  };
  
  test "launch geometry of the development launchers" {
 diff --git a/zig/src/families/dsv41/prompt.zig b/zig/src/families/dsv41/prompt.zig
-index 0573ac5..4b333f4 100644
+index 0573ac562..b200939e5 100644
 --- a/zig/src/families/dsv41/prompt.zig
 +++ b/zig/src/families/dsv41/prompt.zig
 @@ -316,6 +316,8 @@ pub const Chunk = struct {
@@ -1341,21 +1067,8 @@ index 0573ac5..4b333f4 100644
      const a = prompt_rows.denseOnGemm(n, e.gemm_rows);
      const b = prompt_rows.denseOnGemm(u, e.gemm_rows);
      if (a != b) return false;
-@@ -1907,7 +1941,11 @@ pub fn engramApply(e: *const Engine, ch: *Chunk, eh: *EngramHost, li: usize, seq
-         if (e.world != 2) return notPorted(@src()); // Comm.sum of more ranks: acc += g[r]
-         try e.ops.add2Bf16(e.s, ch.ekg, ch.ekg + n * en * 4, ch.kv, n * en);
-     }
--    try tri_basic.engramGate(e.t, ch.h, ch.kv, lay.engram_qk, ch.h_alt, c.eps, n, c.hidden);
-+    const gate_native = if (c.hc == 4 and c.hidden % 8 == 0 and en == 5 * c.hidden)
-+        try e.ops.engramGate(e.s, ch.h, c.hc * c.hidden, ch.kv, en, lay.engram_qk, ch.h_alt, c.hc * c.hidden, n, c.hidden, c.eps)
-+    else
-+        false;
-+    if (!gate_native) try tri_basic.engramGate(e.t, ch.h, ch.kv, lay.engram_qk, ch.h_alt, c.eps, n, c.hidden);
-     swapStreams(ch, ch.h_alt);
-     // image spans take no Engram contribution: their rows keep the streams they came with (engram_mask)
-     const rowb = c.hc * c.hidden * 2;
 diff --git a/zig/src/families/dsv41/round.zig b/zig/src/families/dsv41/round.zig
-index 12029f0..17d7309 100644
+index 12029f057..3996295cb 100644
 --- a/zig/src/families/dsv41/round.zig
 +++ b/zig/src/families/dsv41/round.zig
 @@ -1326,8 +1326,8 @@ fn moe(e: *const Engine, rd: *Round, ch: *const Chunk, li: usize) !void {
@@ -1369,21 +1082,8 @@ index 12029f0..17d7309 100644
      return .{ l.words, @as(u64, l.k) * l.n * l.k2 / 16 };
  }
  
-@@ -1600,7 +1600,11 @@ fn stretch(e: *const Engine, rd: *Round, ch: *const Chunk, cs: *const Caches, ri
-             try Probe.check(probe, .engram_gather, l, rd.ekg);
-             if (e.world != 2) return notPorted(@src());
-             try e.ops.add2Bf16(e.s, rd.ekg, rd.ekg + R * en * 4, rd.ekv, R * en);
--            try tri_basic.engramGate(t, h, rd.ekv, lay.engram_qk, spare, c.eps, R, d);
-+            const gate_native = if (c.hc == 4 and (d & 7) == 0 and en == 5 * d)
-+                try e.ops.engramGate(e.s, h, c.hc * d, rd.ekv, en, lay.engram_qk, spare, c.hc * d, R, d, c.eps)
-+            else
-+                false;
-+            if (!gate_native) try tri_basic.engramGate(t, h, rd.ekv, lay.engram_qk, spare, c.eps, R, d);
-             std.mem.swap(u64, &h, &spare);
-             try rd.mark(e, .engram);
-         }
 diff --git a/zig/src/families/dsv41/weights.zig b/zig/src/families/dsv41/weights.zig
-index f499a7d..3c60ca7 100644
+index f499a7df7..3c60ca76a 100644
 --- a/zig/src/families/dsv41/weights.zig
 +++ b/zig/src/families/dsv41/weights.zig
 @@ -8,6 +8,7 @@ const plan = @import("plan.zig");
