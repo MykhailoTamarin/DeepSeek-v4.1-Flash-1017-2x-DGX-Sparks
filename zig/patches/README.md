@@ -81,17 +81,20 @@ them there the same way.
 | `0086-server-tool-choice-none-keep-prompt-tools.patch` | none (always on) | **on** | port of TensorFold PR #277: `tool_choice: "none"` (and Anthropic `{"type":"none"}`) keeps offered tools in the rendered prompt so toggling between `auto` and `none` keeps the session prefix cache warm, while `tool_specs.active` still hides tools from the reply. `chat.Input.prompt_tools`/`renderedTools`, prompt rendering/system-prefix/`tools_json`/prompt bytes, `/tokenize` and Anthropic `countTokens` use rendered tools; host test in `tool_specs.zig`. No reply bits change for requests without a disabling `tool_choice` |
 | `0087-dsv41-dsml-orphan-param-recovery.patch` | none (always on) | **on** | port of TensorFold PR #262's DSML parser/streaming recovery: a self-aborted orphan parameter opener (`<｜DSML｜ parameter name<|/dev/null>`, no `="`) is skipped when valid parameters follow, and an invoke whose only opener is an orphan stays malformed (whole parser) / held (streaming parser), for both DSML spellings. Tests in `tool_parse_test.zig` and `tool_stream.zig`. Also test-only: the prefill-interleave slice test in `lane_host.zig` records `w.host.core.steps` instead of the fake backend's `w.target.rounds`, keeping the host suite deterministic. PR #262's kernel optimizations (`router_gemv`, `x3ld_epi`, `top_k` Markov) are not ported: those kernels are absent from the develop-1214 kit/Triton engine |
 | `0088-dsv41-engram-fp8.patch` | `TF_DS_ENGRAM_WKV_FP8=1` (both ranks; recipe setting `ENGRAM_WKV_FP8`, default 1; `0` keeps BF16) | **on** | port of TensorFold main PR #263 / `0114`: new `zig/kernels/cuda/engram_fp8.cu` + `zig/src/families/dsv41/engram_fp8.zig` add a load-time BF16→E4M3 + per-row FP32 scale quantizer for `.engram.wkv.weight` on upload, streaming decode kernels (`R <= 16`), and dynamic-X quantizer + QMMA.16832 prefill kernels (`R > 16`). `ops.engramFp8Gemm`, `prompt.zig` scratch `engram_xq/xs`, grouped/mmRows/groupedRotated/dedup/linearBytes wiring, `build/cuda.zig`/`kernels.zig` fatbin embedding. Triton `_engram_gate` stays the Engram gate (the native CUDA gate was tested bit-exact on the Spark but measured slower and was removed). `ENGRAM_WKV_FP8=1` is lossy (source PR cos ~0.9996) but Spark prose/coding evaluation showed no regression; cold prefill +1.3-2.1%, single decode +2.8%, multi-stream mixed. PR #263's `x3seg.rot_in`/`router_group_rot` are not ported (no develop-1214 counterpart); PR #257 selective experiments are not implemented here |
+| `0089-dsv41-engram-bf16-exchange.patch` | none (always on, TP2 plain/FP8 Engram paths) | **on** | bit-identical BF16 Engram exchange: the projection is bf16 before widening, so exchange bf16 (half the bytes) instead of fp32 and sum in fp32 with `tf_ds_add2_bf16_b16_kernel`/`_gather_kernel` (same `bf16(g0 + g1)` bits; no bf16→f32 widening of the projection). Halves Engram exchange bytes on both the full-projection and dedup paths; new kernels in `dsv41_ops.cu`, wired in `ops.zig` and `prompt.zig`. Spark A/B/A prefill +2.0-2.6% at 64K-256K; fixed-prompt hashes identical. Details in `docs/perf-investigations.md` |
 
 
-**Branch `perf/ds41-prefill-decode-ports` (`0086`–`0088`).** The three newest patches are prefill/decode backports
-from TensorFold main onto this `develop-1214` series: `0086` (#277 tool_choice none prompt tools), `0087` (#262 DSML
-orphan parameter recovery + `lane_host` test counter fix) and `0088` (#263 FP8 Engram `wkv`). `ENGRAM_WKV_FP8=1` is
-the recipe default (mapped to `TF_DS_ENGRAM_WKV_FP8` and forwarded to both ranks by `start.sh`; `0` keeps BF16). The
-native CUDA Engram gate was tested bit-exact on the Spark pair but measured slower and was removed; the kit's Triton
-`_engram_gate` remains. The complete `0001`–`0088` series applies cleanly on a fresh `fbbc971` checkout and host
-`zig build test` passes (`23/23 steps succeeded; 652/652 tests passed`). The Spark checklist is
-[`docs/prefill-decode-ports-test-plan.md`](../../docs/prefill-decode-ports-test-plan.md) and the agent prompt is
-[`AGENT.md`](../../AGENT.md).
+**Branches `perf/ds41-prefill-decode-ports` (`0086`–`0088`) and `perf/ds41-perf-investigations` (`0089`).** The
+newest patches are prefill/decode work on this `develop-1214` series: `0086` (#277 tool_choice none prompt tools),
+`0087` (#262 DSML orphan parameter recovery + `lane_host` test counter fix), `0088` (#263 FP8 Engram `wkv`) and
+`0089` (bit-identical BF16 Engram exchange, always on). `ENGRAM_WKV_FP8=1` is the recipe default (mapped to
+`TF_DS_ENGRAM_WKV_FP8` and forwarded to both ranks by `start.sh`; `0` keeps BF16). The native CUDA Engram gate was
+tested bit-exact on the Spark pair but measured slower and was removed; the kit's Triton `_engram_gate` remains. The
+complete `0001`–`0089` series applies cleanly on a fresh `fbbc971` checkout and host `zig build test` passes (`23/23
+steps succeeded; 652/652 tests passed`). The Spark checklist is
+[`docs/prefill-decode-ports-test-plan.md`](../../docs/prefill-decode-ports-test-plan.md), the agent prompt is
+[`AGENT.md`](../../AGENT.md), and the prefill/decode investigation is
+[`docs/perf-investigations.md`](../../docs/perf-investigations.md).
 
 **Rebase onto `fbbc971` (28-oct-2026, eleata).** The pin moved from `629c524` to `fbbc971` (the `deepseek-v41-zig` tip of
 2026-10-23). `0002` is gone: the engine's `TF_DS_ENGRAM_LEAD=1` (`9673a5e`) reads each Engram layer's prompt rows a chunk

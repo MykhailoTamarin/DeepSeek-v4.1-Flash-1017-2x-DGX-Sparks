@@ -29,21 +29,21 @@ the configuration in [`.env.example`](.env.example) at the time of these runs: `
 `DISPLAY_KV_MIB=2032`, `PARALLEL=4`, `MAX_TOKENS=65536`, spill 64 GiB, FP8 MoE and dense projections on,
 `ENGRAM_WKV_FP8=1`, `TF_DS_ENGRAM_DEDUP=1`, `TF_DS_IDX_SPLIT=1`, `ENGRAM_AIO=0`, T25/T26/T27 off. Up to 4 streams,
 drafts on, real prose and code prompts, sparkDash's cells (5 reps each; reproduced on 2026-12-19 with
-`tools/sparkdash_bench.py` on image `tensorfold-dsv41:exl3-tp2-a99e3824e415`, waiting for both Sparks to cool
-to <=60 C before each measurement):
+`tools/sparkdash_bench.py` on the final image `tensorfold-dsv41:exl3-tp2-79b541ef974c`, waiting for both Sparks to cool
+to <=60 C before each measurement; BF16 Engram exchange `0089` on):
 
 | Decode, tok/s (aggregate, per stream, TTFT) | 1 stream | 2 streams | 3 streams | 4 streams |
 | --- | --- | --- | --- | --- |
-| Prose, temperature 0, thinking off, top_k 20 | 74.4 (TTFT 128 ms) | 110.7 total, 56.6 each (TTFT 228 ms) | 134.0 total, 45.7 each (TTFT 304 ms) | 158.6 total, 41.3 each (TTFT 378 ms) |
-| Prose, temperature 0.7, thinking on, top_k 20 | 62.1 (TTFT 202 ms) | 85.0 total, 45.2 each (TTFT 329 ms) | 99.8 total, 35.3 each (TTFT 438 ms) | 114.0 total, 30.0 each (TTFT 545 ms) |
-| Code, temperature 0, thinking off, top_k 20 | 118.6 (TTFT 196 ms) | 151.5 total, 77.1 each (TTFT 287 ms) | 167.2 total, 57.9 each (TTFT 403 ms) | 161.5 total, 43.0 each (TTFT 488 ms) |
-| Code, temperature 0.7, thinking on, top_k 20 | 67.8 (TTFT 261 ms) | 95.8 total, 52.3 each (TTFT 386 ms) | 109.0 total, 40.2 each (TTFT 523 ms) | 122.7 total, 33.8 each (TTFT 650 ms) |
+| Prose, temperature 0, thinking off, top_k 20 | 72.5 (TTFT 127 ms) | 110.2 total, 56.3 each (TTFT 227 ms) | 131.6 total, 44.9 each (TTFT 302 ms) | 157.5 total, 41.1 each (TTFT 376 ms) |
+| Prose, temperature 0.7, thinking on, top_k 20 | 61.9 (TTFT 203 ms) | 84.4 total, 44.9 each (TTFT 327 ms) | 100.6 total, 35.5 each (TTFT 434 ms) | 113.0 total, 29.7 each (TTFT 541 ms) |
+| Code, temperature 0, thinking off, top_k 20 | 118.3 (TTFT 193 ms) | 151.5 total, 77.2 each (TTFT 285 ms) | 166.7 total, 57.7 each (TTFT 401 ms) | 162.0 total, 43.1 each (TTFT 487 ms) |
+| Code, temperature 0.7, thinking on, top_k 20 | 67.6 (TTFT 259 ms) | 95.6 total, 52.2 each (TTFT 384 ms) | 111.1 total, 40.9 each (TTFT 515 ms) | 121.8 total, 33.5 each (TTFT 644 ms) |
 
 | Prefill, prompt tokens | 4K | 8K | 16K | 32K | 64K | 128K | 256K |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| tok/s | 3,218.7 | 3,208.2 | 3,250.5 | 3,172.6 | 3,122.3 | 3,001.7 | 2,786.0 |
-| TTFT | 1.47 s | 2.76 s | 5.24 s | 10.53 s | 21.19 s | 43.87 s | 94.30 s |
-| Prompt tokens counted | 4,111 | 8,215 | 16,405 | 32,787 | 65,555 | 131,090 | 262,162 |
+| tok/s | 3,240.3 | 3,242.9 | 3,316.3 | 3,327.1 | 3,245.9 | 3,087.7 | 2,920.1 |
+| TTFT | 1.45 s | 2.71 s | 5.12 s | 10.03 s | 20.37 s | 42.63 s | 89.95 s |
+| Prompt tokens counted | 4,116 | 8,208 | 16,402 | 32,788 | 65,554 | 131,094 | 262,162 |
 
 To reproduce these exact cells, run `python3 tools/sparkdash_bench.py` on the Spark head (stdlib only;
 source protocol: `MiaAI-Lab/sparkDash` commit `1a728d0`). It recreates sparkDash's decode cells (prose/code,
@@ -69,8 +69,11 @@ lane-host test fix) recovers DSML invokes after aborted orphan parameter openers
 adds FP8 Engram `wkv` (`ENGRAM_WKV_FP8=1` default; `0` keeps BF16), validated on the Spark pair
 with the build/test plan in
 [docs/prefill-decode-ports-test-plan.md](docs/prefill-decode-ports-test-plan.md) and the agent prompt in
-[AGENT.md](AGENT.md). Every code or patch change must pass the host test suite 100% before merge —
-see [CONTRIBUTING.md](CONTRIBUTING.md).
+[AGENT.md](AGENT.md). `0089` keeps the Engram projection in BF16 and exchanges BF16 instead of FP32 across
+the ranks (bit-identical; prefill +2.0–2.6% in A/B/A, and the final full run above is +0.7–4.9% faster than
+the previous table at 4K–256K); the investigation is in
+[docs/perf-investigations.md](docs/perf-investigations.md). Every code or patch change must pass the host test
+suite 100% before merge — see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Requirements
 
@@ -181,7 +184,7 @@ decode (`live`, the default; `zig/patches/README.md`, `0065`).
 - [Spill v2 and KV sharding](docs/spill-and-kv-sharding.md) (ported, off by default) and [the port's settings](docs/PORT-RECIPE.md)
 - [Abliterated mode](docs/abliterated.md)
 - [Status and measurements](docs/measurements.md): what was checked, the official benchmarks and their history
-- [Prefill/decode backports](docs/prefill-decode-ports.md) (`0086`–`0088`), the [Spark test plan](docs/prefill-decode-ports-test-plan.md) and the [agent prompt](AGENT.md)
+- [Prefill/decode backports](docs/prefill-decode-ports.md) (`0086`–`0088`), [performance investigations](docs/perf-investigations.md) (`0089`), the [Spark test plan](docs/prefill-decode-ports-test-plan.md) and the [agent prompt](AGENT.md)
 - [The engine](docs/zig-engine.md), [systemd](docs/systemd.md), [Hermes Agent](docs/hermes-agent.md), [fork deploys](docs/FORK-DEPLOY.md)
 - [Engine patches](zig/patches/README.md), [CHANGELOG](CHANGELOG.md), [CREDITS](CREDITS.md)
 

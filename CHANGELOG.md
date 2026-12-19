@@ -1,5 +1,46 @@
 # Changelog
 
+## 2026-12-19 — performance investigation (`perf/ds41-perf-investigations`)
+
+Branch `perf/ds41-perf-investigations`, forked from `develop-1214` at `9a6a8d5` (`develop-1214` is not modified).
+Full method, profiles and evidence: [`docs/perf-investigations.md`](docs/perf-investigations.md); receipts in
+`runs/perf-investigations-2026-12-19/` on the Spark head.
+
+- **Streaming draft telemetry fix** (`4dccdb1`): `tools/sparkdash_bench.py` and `tools/bench.py` now read the stream's
+  final top-level `speculative`/`tensorfold` blocks, so every decode wave/run reports `drafted`, `accepted`,
+  `accepted_over_drafted`, `rounds` and `tokens_per_round` (the previous `None` was a field-name mismatch, not missing
+  server data). The benchmark requests and prompts are unchanged (sparkDash `MiaAI-Lab/sparkDash` `1a728d0`).
+- **Controlled FP8 Engram A/B** (same image `a99e3824e415`, `ENGRAM_WKV_FP8=1` vs `0`, sparkDash protocol, fresh salts,
+  ≤60 °C cooldown before every measured step/rep): greedy decode FP8 on won **prose t0 +11.0/+11.4/+11.0%** at x2/x3/x4
+  (x1 +0.9%), **code t0 +3.3/+2.0/+1.9%** at x1/x2/x3 (x4 −0.2%); prefill was flat within noise (4K +0.5%, 16K −1.1%,
+  128K +0.2%, 256K −0.1%; one 64K on-arm pair 2,856.8/3,200.5 tok/s skewed the median). Fixed-draft (R=4/8/12/16) rounds
+  isolated the kernel: FP8 decode is 0.3–1.0 ms faster per round than BF16 (42.58 vs 42.83, 60.66 vs 61.69, 79.48 vs
+  80.41, 93.96 vs 94.67 ms). Stochastic t0.7 thinking medians were mixed because token trajectories/acceptance differ.
+- **Profile** (`RANK1_PROFILE=2`, code t0 x4 + 128K/256K prefill): rank-1 decode = 71.70 ms forward + 23.61 ms enqueue
+  per shared round; prefill shares (155 chunks) = `moe` 31.3%, `attn` 29.9%, `engram` 14.4%, gathers 12.6%, mixes 11.7%;
+  inside Engram, exchange was 55.7% of the synced stage time (`mm` 20.9%, gate 21.7%, upload 1.7%). The rank-1 round phase
+  timer emitted `cuEventSynchronize: CUDA_ERROR_INVALID_VALUE` on graph rounds (307), though prefill phase timings and
+  requests were valid.
+- **Decode kernel/prefill-switch experiments (not adopted):** small-M QMMA decode (`QMMA_R=1`) was noise-level vs the
+  scalar kernel in fixed-R rounds (42.11/61.06/78.67/93.85 ms at R4/8/12/16) and adds lossy X quantization; L2 policy
+  (`evict_first` vs cached vs `evict_last`) and valid wide-tile kernels were neutral; `TF_FILL_CHUNKS=0` was neutral;
+  `TF_DS_ENGRAM_LEAD=1` was ~+0.5% (within noise) and stays off.
+- **Adopted `zig/patches/0089-dsv41-engram-bf16-exchange.patch`** (`6410dd8`, always on): the Engram projection is bf16
+  before widening, so keep it in bf16 (`ch.plain_tmp`), exchange bf16 instead of fp32 across the two ranks (half the
+  bytes), skip the bf16→f32 widening, and sum with new `tf_ds_add2_bf16_b16_kernel`/`_gather_kernel` producing the same
+  `bf16(g0+g1)` bits. Covers both FP8 and BF16 Engram paths and both full-projection and dedup paths on TP2.
+  Spark A/B/A prefill (sparkDash, cooldown, fresh salts): 64K **3,254.6** vs 3,142.5/3,205.0 (**+2.5%** mean), 128K
+  **3,093.5** vs 3,038.6/2,989.2 (**+2.6%**), 256K **2,935.9** vs 2,876.9/2,878.1 (**+2.0%**) tok/s. Greedy fixed-prompt
+  hashes are byte-identical with/without the exchange, including a repeated-prompt prompt exercising the dedup path.
+- **Final image `tensorfold-dsv41:exl3-tp2-79b541ef974c`** (`tf.patches=79b541ef974c`, old images kept): host
+  `zig build test` **23/23 steps, 652/652 tests passed**; smoke, `validate.py` (8/8), `toolcheck.py`, `needle.py`
+  (194,871 tokens, CORRECT), `tool_choice: none`, and a live streamed tool call all pass. Full sparkDash run on this
+  image refreshed the README tables: prefill 4K/8K/16K/32K/64K/128K/256K **3,240.3 / 3,242.9 / 3,316.3 / 3,327.1 /
+  3,245.9 / 3,087.7 / 2,920.1 tok/s** (TTFT 1.45/2.71/5.12/10.03/20.37/42.63/89.95 s; **+0.7/+1.1/+2.0/+4.9/+4.0/
+  +2.9/+4.8%** vs the previous README table, TTFT −1.4…−4.7%); decode 1/2/3/4 streams prose t0 **72.5 / 110.2 / 131.6 /
+  157.5**, prose t0.7 thinking **61.9 / 84.4 / 100.6 / 113.0**, code t0 **118.3 / 151.5 / 166.7 / 162.0**, code t0.7
+  thinking **67.6 / 95.6 / 111.1 / 121.8** aggregate tok/s (unchanged by `0089`, within run-to-run noise).
+
 ## 2026-12-19 — prefill/decode backports on `develop-1214` (`0086`–`0088`)
 
 Branch `perf/ds41-prefill-decode-ports` (from `develop-1214` at `e6cdc26`). The complete `0001`–`0088` series applies
