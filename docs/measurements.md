@@ -45,6 +45,12 @@ idle). Two sets of numbers, from two tools: sparkDash (the README's tables) and 
 An earlier sparkDash run, with one Spark's GPU locked at 1,800 MHz (the other at 2,200), read prose 74.6 and code 108.1
 tok/s for one stream, 140.6 and 152.7 for four, and prefill 2,008-2,062 tok/s from 4K to 64K prompts (1,877 at 256K).
 
+**`tools/sparkdash_bench.py`** reproduces the README's sparkDash cells (decode prose/code at temperature
+0 and 0.7, thinking off/on, `top_k=20`, concurrency 1-4, 5 reps each; prefill 4K-256K with sparkDash's
+repeats, warmups and overhead calibration). It is stdlib-only, prints the markdown tables, and has a
+built-in thermal gate that waits for both Sparks' GPU temperatures to fall to <=60 C before every request
+or measurement (`--max-temp-c`), logging waits and temperatures with the receipt.
+
 **`tools/bench.py`** (thinking off, temperature 0, random-word prompts so no prefix cache is hit and the drafter has little
 to predict; medians of one or two repetitions, so differences of a few percent are noise):
 

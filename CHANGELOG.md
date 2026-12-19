@@ -40,6 +40,13 @@ cleanly to a fresh `fbbc971` checkout; host `zig build test` passes **652/652** 
   23/25 total, 10/10 thinking-on, no regression vs `ENGRAM_WKV_FP8=0`; 8/25 non-thinking responses differed textually,
   mostly prose wording. Cold prefill **+1.3–2.1%** tok/s and TTFT −1.3 to −2.0% vs Triton-gate default; single decode
   +2.8%, multi-stream mixed (x2 −6.4%, x4 −12.7%), errors 0. Receipts under `runs/prefill-decode-ports/`.
+- **README benchmark harness**: added `tools/sparkdash_bench.py`, recreating the sparkDash protocol
+  (`MiaAI-Lab/sparkDash` `1a728d0`) used for the README decode/prefill tables: prose/code x temperature
+  0/0.7 x thinking off/on (top_k 20, concurrency 1-4, 5 reps, 400 tokens) and prefill 4K-256K with
+  sparkDash repeats, warmups and overhead calibration. The script waits for both Sparks' GPU
+  temperatures to drop to <=60 C before every warmup/calibration/measured request (configurable
+  `--max-temp-c`), logs the cooldown waits, and prints markdown tables for refreshing README numbers.
+  The Spark skill now requires thermal cooldown before timed tests via `spark-cool.sh` or the script.
 - **Recipe tests:** `scripts/test_scripts.py` (35 tests) and `tools/test_pool_settings.py` (2 tests) pass, including
   validation and both-rank forwarding of `ENGRAM_WKV_FP8`; the other Python recipe tests pass except
   `scripts/test_ablit_stock_dtypes.py`, which needs torch/safetensors in the serving image (not installed on the Pi).

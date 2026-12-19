@@ -43,6 +43,13 @@ and code prompts, sparkDash's cells (5 reps each, measured through the API from 
 | TTFT | 1.52 s | 2.81 s | 5.36 s | 10.46 s | 20.96 s | 44.07 s | 94.17 s |
 | Prompt tokens counted | 4,116 | 8,212 | 16,402 | 32,789 | 65,556 | 131,093 | 262,166 |
 
+To reproduce these exact cells, run `python3 tools/sparkdash_bench.py` on the Spark head (stdlib only;
+source protocol: `MiaAI-Lab/sparkDash` commit `1a728d0`). It recreates sparkDash's decode cells (prose/code,
+temperature 0 / 0.7, thinking off/on, `top_k=20`, concurrency 1-4, 5 reps per cell, 400-token outputs)
+and prefill cells (4K-256K, sparkDash repeats/warmups/overhead calibration), prints markdown tables in
+the same shape, and waits for BOTH Sparks to cool to <=60 C (`--max-temp-c`) before every warmup,
+calibration or measured request so results are not thermally limited.
+
 ### Engine patches
 
 The image carries the patch series in [`zig/patches/`](zig/patches/README.md). Each measured patch, its A/B
