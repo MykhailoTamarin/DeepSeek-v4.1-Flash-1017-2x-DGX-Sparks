@@ -190,10 +190,10 @@ REPLAY_FLOOR="${REPLAY_FLOOR:-1}"
 # runs the streaming decode (R<=16) / QMMA.16832 prefill (R>16) kernels (engram_fp8.cu). Lossy (cos ~0.9996 in the
 # source PR), opt-in: 0 (default) keeps the existing BF16 cuBLAS plain path. Engine TF_DS_ENGRAM_WKV_FP8, both ranks.
 ENGRAM_WKV_FP8="${ENGRAM_WKV_FP8:-${TF_DS_ENGRAM_WKV_FP8:-0}}"
-# CUDA_FUSE_DEC=1 (default): the Engram gate runs in the native CUDA kernel tf_ds_engram_gate instead of the kit's
-# Triton `_engram_gate`; 0 falls back to Triton. Intended bit-for-bit identical on the 1214 config (the branch test
-# plan verifies it on the pair); engine TF_DS_CUDA_FUSE_DEC, both ranks.
-CUDA_FUSE_DEC="${CUDA_FUSE_DEC:-${TF_DS_CUDA_FUSE_DEC:-1}}"
+# CUDA_FUSE_DEC=0 (default): the Engram gate uses the kit's Triton `_engram_gate`. 1 runs the native CUDA kernel
+# tf_ds_engram_gate, bit-for-bit identical on the 1214 config (verified on the pair) but 1.4-3.1% slower cold prefill
+# and 1.5-15% slower decode/multi in the Spark A/B, so it stays opt-in. Engine TF_DS_CUDA_FUSE_DEC, both ranks.
+CUDA_FUSE_DEC="${CUDA_FUSE_DEC:-${TF_DS_CUDA_FUSE_DEC:-0}}"
 # zig/patches/0005 (issue #3; pull request #5 by Coinupbtc): milliseconds a long prompt pass gives, between two of its chunks, to decode
 # rounds for the streams already live (and to their cancels): TF_DS_PREFILL_INTERLEAVE_MS, read by rank 0 only. 0: the pass runs to
 # its end first, as before. 250 is what PR #5 and this recipe measured. Each such stop costs the long prompt about the time given.

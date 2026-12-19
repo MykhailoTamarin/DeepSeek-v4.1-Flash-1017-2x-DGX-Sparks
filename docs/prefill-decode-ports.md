@@ -75,11 +75,12 @@ Switches and defaults (recipe settings forward to both ranks):
 | Recipe setting | Engine variable | Default | Meaning |
 | --- | --- | --- | --- |
 | `ENGRAM_WKV_FP8` | `TF_DS_ENGRAM_WKV_FP8` | `0` | `1` enables FP8 Engram `wkv` (lossy: source PR reports cos ~0.9996); `0` keeps the existing BF16 cuBLAS plain path |
-| `CUDA_FUSE_DEC` | `TF_DS_CUDA_FUSE_DEC` | `1` | `1` runs the native CUDA Engram gate; `0` falls back to Triton `_engram_gate` |
+| `CUDA_FUSE_DEC` | `TF_DS_CUDA_FUSE_DEC` | `0` | `1` runs the native CUDA Engram gate; `0` uses Triton `_engram_gate` (default after the Spark A/B measured the native gate 1.4-3.1% slower prefill, 1.5-15% slower decode/multi; bit-exact when enabled) |
 
 The CUDA source was **not compiled on the authoring Pi** (no nvcc/GPU). Host `zig build test`
-passes; the Spark agent must compile it in the image build, verify the native gate is bit-exact
-against Triton, and fix the `0088` patch if nvcc or the runtime reports a problem.
+passes; Spark validation compiled it, fixed the native gate to be bit-for-bit identical to Triton
+(1e-6 clamp, FMA/reduction order), and measured it slower than Triton on the pair, so
+`CUDA_FUSE_DEC` now defaults to `0` (opt-in native kernel).
 
 ## Verification done on the Pi
 
@@ -93,7 +94,7 @@ against Triton, and fix the `0088` patch if nvcc or the runtime reports a proble
 ## Rollback
 
 - Runtime: `ENGRAM_WKV_FP8=0` (already the default) keeps the BF16 Engram `wkv` path;
-  `CUDA_FUSE_DEC=0` returns the Engram gate to Triton.
+  `CUDA_FUSE_DEC=0` (now the default) keeps the Engram gate on Triton; `CUDA_FUSE_DEC=1` opts into the bit-exact native CUDA gate.
 - Branch: `0086` and `0087` are always-on correctness fixes; to roll back the image, remove the
   relevant patch file(s) from `zig/patches/` and rebuild (never edit the engine checkout inside the
   image).
